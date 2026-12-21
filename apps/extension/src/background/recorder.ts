@@ -298,7 +298,7 @@ async function storeInteraction(active: ActiveRecording, event: RecordedEvent) {
 }
 
 async function storeEvidence(active: ActiveRecording, record: EventRecord) {
-  await persist(active, record, session => {
+  return persist(active, record, session => {
     const key = record.kind === 'console' ? 'console' : record.kind === 'network' ? 'network' : 'unsupported';
     const limit = key === 'console' ? MAX_CONSOLE : key === 'network' ? MAX_NETWORK : MAX_UNSUPPORTED;
     if (session.counts[key] >= limit) { session.counts.dropped++; return false; }
@@ -350,7 +350,8 @@ async function onBinding(active: ActiveRecording, params: Params) {
   if (!capturing(active)) return;
   if (parsed.kind === 'unsupported') {
     const elapsed = Math.max(0, parsed.ts - Date.parse(active.startedAt));
-    await storeEvidence(active, { sessionId: active.sessionId, id: crypto.randomUUID(), kind: 'unsupported', item: { id: crypto.randomUUID(), reason: parsed.reason, description: parsed.description, timestamp: new Date(Date.parse(active.startedAt) + elapsed).toISOString(), elapsedMs: elapsed, url: sanitizeUrl(parsed.url).url } });
+    const result = await storeEvidence(active, { sessionId: active.sessionId, id: crypto.randomUUID(), kind: 'unsupported', item: { id: crypto.randomUUID(), reason: parsed.reason, description: parsed.description, timestamp: new Date(Date.parse(active.startedAt) + elapsed).toISOString(), elapsedMs: elapsed, url: sanitizeUrl(parsed.url).url } });
+    if (!result) return; // A failed append already interrupted and detached this recording.
     active.lastInteractionAt = now;
     await saveActive(active);
     return;

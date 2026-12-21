@@ -246,7 +246,8 @@ export function resume() {
     await evaluateInWorld(current!, 'globalThis.__bugreelCapture?.setPaused(false)').catch(() => undefined);
     // If the page changed while paused, anchor the following steps at the page where recording resumed.
     if (current!.lastUrlDigest !== current!.lastRecordedUrlDigest) {
-      await storeInteraction(current!, { id: crypto.randomUUID(), sequence: 0, type: 'navigation', timestamp: now, elapsedMs: Math.max(0, Date.parse(now) - Date.parse(current!.startedAt)), url: current!.lastUrl, causedByAction: false });
+      const saved = await storeInteraction(current!, { id: crypto.randomUUID(), sequence: 0, type: 'navigation', timestamp: now, elapsedMs: Math.max(0, Date.parse(now) - Date.parse(current!.startedAt)), url: current!.lastUrl, causedByAction: false });
+      if (!saved) return;
     }
     await setBadge(current!.tabId, 'recording');
   });

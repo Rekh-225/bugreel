@@ -116,7 +116,7 @@ export function start(tabId: number, recordValues: boolean) {
     try { await chrome.debugger.attach({ tabId }, '1.3'); } catch (error) { throw new Error(attachError(error)); }
     const startedAt = new Date().toISOString();
     const sessionId = crypto.randomUUID();
-    let created = false;
+    let created: ActiveRecording | undefined;
     try {
       const { frameTree } = await send<{ frameTree: { frame: { id: string; url: string; urlFragment?: string } } }>(tabId, 'Page.getFrameTree');
       const url = frameTree.frame.url + (frameTree.frame.urlFragment ?? '');
@@ -139,8 +139,7 @@ export function start(tabId: number, recordValues: boolean) {
         counts: { interactions: 0, console: 0, network: 0, unsupported: 0, dropped: 0 }, notes: [], hasScreenshot: false,
       };
       await putSession(session);
-      created = true;
-      await saveActive(active);
+      created = active;
       pendingRequests.clear();
       await send(tabId, 'Page.enable');
       await send(tabId, 'Runtime.enable');
@@ -149,17 +148,24 @@ export function start(tabId: number, recordValues: boolean) {
       await registerScript(active, false);
       const world = await send<{ executionContextId: number }>(tabId, 'Page.createIsolatedWorld', { frameId: active.mainFrameId, worldName: active.worldName });
       active.contextId = world.executionContextId;
-      await saveActive(active);
-      await send(tabId, 'Runtime.evaluate', { expression: await scriptFor(active, false), contextId: world.executionContextId });
-      await storeInteraction(active, { id: crypto.randomUUID(), sequence: 0, type: 'navigation', timestamp: startedAt, elapsedMs: 0, url: startUrl, causedByAction: false });
-      await setBadge(tabId, 'recording');
-      return { sessionId };
+      // The panel treats the first active write as ready. CDP events queue behind start, so publish only
+      // through storeInteraction once both the capture controller and the first navigation are in place.
+      const init = await send<{ result: { value?: string } }>(tabId, 'Runtime.evaluate', {
+        expression: `${await scriptFor(active, false)}\n;globalThis.__bugreelCapture?.sessionId`, contextId: world.executionContextId,
+      });
+      if (init.result?.value !== sessionId) throw new Error('The page could not start capture.');
+      const started = await storeInteraction(active, { id: crypto.randomUUID(), sequence: 0, type: 'navigation', timestamp: startedAt, elapsedMs: 0, url: startUrl, causedByAction: false });
+      if (started) {
+        await setBadge(tabId, 'recording');
+        return { sessionId };
+      }
     } catch (error) {
-      await saveActive(null);
-      await chrome.debugger.detach({ tabId }).catch(() => undefined);
-      if (created) await deleteSessionData(sessionId).catch(() => undefined);
+      if (created) await interrupt(created, 'access-lost', true);
+      else await chrome.debugger.detach({ tabId }).catch(() => undefined);
       throw error instanceof StorageError ? error : new Error(error instanceof Error ? error.message : 'Recording could not start.');
     }
+    // persist already detached and saved the interrupted session. Keep its storage-error reason.
+    throw new StorageError('Browser storage failed. Recording could not start.');
   });
 }
 
@@ -294,7 +300,8 @@ async function storeInteraction(active: ActiveRecording, event: RecordedEvent) {
   if (event.type === 'navigation') active.lastRecordedUrlDigest = active.lastUrlDigest;
   else active.lastInteractionAt = Date.now();
   if (result && result.session.counts.interactions >= MAX_INTERACTIONS) await interrupt(active, 'limit-reached', true);
-  else if (result) await saveActive(active);
+  else if (result) { await saveActive(active); return true; }
+  return false;
 }
 
 async function storeEvidence(active: ActiveRecording, record: EventRecord) {

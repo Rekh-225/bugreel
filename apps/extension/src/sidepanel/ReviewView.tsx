@@ -55,6 +55,8 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   const screenshotUrl = useScreenshotUrl(data?.screenshot);
   const includeShot = useRef<HTMLInputElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
+  /** Excluding the marked item took the mark with it. Said once on screen, never stored or exported. */
+  const [markCleared, setMarkCleared] = useState(false);
   const toast = useToast();
 
   const reload = () => loadSessionData(sessionId).then(next => { setData(next ?? null); if (next) setReview(current => current ?? next.review); });
@@ -94,6 +96,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
 
   function update(patch: Partial<ReviewRecord>) {
     if (!review) return;
+    if (patch.failureEvidenceId) setMarkCleared(false);
     const next = { ...review, ...patch, updatedAt: new Date().toISOString() };
     setReview(next);
     // Chrome drops a message from a closing document if the worker still has to start, so wake it when an edit begins.
@@ -124,6 +127,8 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   const host = new URL(session.startUrl).host;
   const suggestedTitle = titleFor(evidence.find(item => item.id === review.failureEvidenceId));
   const offered = review.failureEvidenceId === null && !review.mainErrorDismissed ? mainErrorCandidate(evidence, excludedEvidence) : undefined;
+
+  const chooseNoMainError = () => update({ failureEvidenceId: null, mainErrorDismissed: true });
 
   /** Answers the main error prompt. The prompt goes away, so focus moves to the field below it. */
   function answerPrompt(patch: Partial<ReviewRecord>) {
@@ -297,7 +302,11 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
                       <div className="evidence-actions">
                         <label className="inline-check">
                           <input type="checkbox" checked={included} data-testid="include-evidence" aria-label={`Include in export: ${item.label}`}
-                            onChange={event => update({ excludedEvidenceIds: toggle(review.excludedEvidenceIds, item.id, event.target.checked), ...(event.target.checked || review.failureEvidenceId !== item.id ? {} : { failureEvidenceId: null }) })} />
+                            onChange={event => {
+                            const clears = !event.target.checked && review.failureEvidenceId === item.id;
+                            if (clears) setMarkCleared(true);
+                            update({ excludedEvidenceIds: toggle(review.excludedEvidenceIds, item.id, event.target.checked), ...(clears ? { failureEvidenceId: null } : {}) });
+                          }} />
                           Include
                         </label>
                         <label className={`pill-radio ${signature ? 'on' : ''}`}>
@@ -310,7 +319,12 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
                   );
                 })}
               </ul>
-              <label className="inline-check none"><input type="radio" name="signature" checked={review.failureEvidenceId === null} onChange={() => update({ failureEvidenceId: null })} data-testid="no-signature" />No main error (visual or behavioural bug)</label>
+              {/* Choosing the option that is already selected is an answer too. No change event reports that: a pointer gives only a
+                  click, and Space on a checked radio gives only the key press. */}
+              <label className="inline-check none"><input type="radio" name="signature" checked={review.failureEvidenceId === null} onChange={() => undefined} onClick={chooseNoMainError} onKeyDown={event => { if (event.key === ' ' && review.failureEvidenceId === null) chooseNoMainError(); }} data-testid="no-signature" />No main error (visual or behavioural bug)</label>
+            </div>
+            <div aria-live="polite" data-testid="main-error-cleared">
+              {markCleared && <Notice tone="warn">Main error cleared because that item is no longer included.</Notice>}
             </div>
           </>
         )}

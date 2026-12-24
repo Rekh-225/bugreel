@@ -167,3 +167,70 @@ test('at 320 px the pill stays on one line beside Include', async ({ panel, site
   expect(pill.x).toBeGreaterThan(include.x + include.width);
   expect(await panel.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
+
+const CLEARED = 'Main error cleared because that item is no longer included.';
+const http500 = (panel: Page) => panel.getByTestId('evidence-item').filter({ hasText: 'POST → HTTP 500' });
+
+test('excluding the main error says that the mark was cleared, until another is marked', async ({ panel, site }) => {
+  await checkout(panel, site);
+  const status = panel.getByTestId('main-error-cleared');
+  // The region is there before the text arrives, or the change would not be announced.
+  await expect(status).toHaveAttribute('aria-live', 'polite');
+  await expect(status).toHaveText('');
+  await http500(panel).getByTestId('signature').check();
+  await http500(panel).getByTestId('include-evidence').uncheck();
+  await expect(status).toHaveText(CLEARED);
+  await expect(panel.getByTestId('no-signature')).toBeChecked();
+  await expect(panel.getByRole('status')).toHaveCount(0);
+  await http500(panel).getByTestId('include-evidence').check();
+  await expect(status).toHaveText(CLEARED);
+  for (const id of ['export-markdown', 'export-json', 'export-playwright']) expect((await downloadText(panel, id)).text).not.toContain(CLEARED);
+  await radio(panel, 'Main error: Console error').first().check();
+  await expect(status).toHaveText('');
+});
+
+test('the cleared status does not follow the reviewer out of the review', async ({ panel, site }) => {
+  await checkout(panel, site);
+  await http500(panel).getByTestId('signature').check();
+  await http500(panel).getByTestId('include-evidence').uncheck();
+  await expect(panel.getByTestId('main-error-cleared')).toHaveText(CLEARED);
+  await reopen(panel);
+  await expect(panel.getByTestId('main-error-cleared')).toHaveText('');
+});
+
+test('excluding an item that is not the main error says nothing', async ({ panel, site }) => {
+  await checkout(panel, site);
+  await http500(panel).getByTestId('include-evidence').uncheck();
+  await expect(panel.getByTestId('main-error-cleared')).toHaveText('');
+});
+
+test('a mark cleared by exclusion is not an answer, so the prompt can offer the item again', async ({ panel, site }) => {
+  await checkout(panel, site);
+  await http500(panel).getByTestId('signature').check();
+  await expect(prompt(panel)).toHaveCount(0);
+  await http500(panel).getByTestId('include-evidence').uncheck();
+  await http500(panel).getByTestId('include-evidence').check();
+  await expect(prompt(panel)).toBeVisible();
+});
+
+for (const how of ['click', 'Space'] as const) {
+  test(`choosing "No main error" by ${how}, although it is already selected, answers the prompt`, async ({ panel, site }) => {
+    await checkout(panel, site);
+    const none = panel.getByTestId('no-signature');
+    await expect(none).toBeChecked();
+    await expect(prompt(panel)).toBeVisible();
+    if (how === 'click') await none.click(); else await none.press('Space');
+    await expect(prompt(panel)).toHaveCount(0);
+    await reopen(panel);
+    await expect(prompt(panel)).toHaveCount(0);
+  });
+}
+
+test('going back to "No main error" after marking an item does not bring the prompt back', async ({ panel, site }) => {
+  await checkout(panel, site);
+  await http500(panel).getByTestId('signature').check();
+  await panel.getByTestId('no-signature').check();
+  await expect(panel.getByTestId('no-signature')).toBeChecked();
+  await expect(prompt(panel)).toHaveCount(0);
+});
+

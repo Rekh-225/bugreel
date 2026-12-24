@@ -4,8 +4,9 @@ section { background: #fff; border: 1px solid #d9dfdd; border-radius: 10px; padd
 h1 { margin: 0 0 8px; }
 h2 { font-size: 17px; margin: 0 0 12px; }
 label { display: block; margin: 10px 0 4px; font-weight: 600; font-size: 13px; }
-label input[type=checkbox] { margin-right: 6px; }
 input, select, textarea { font: inherit; padding: 6px 8px; border: 1px solid #b8c1be; border-radius: 6px; width: 100%; max-width: 360px; box-sizing: border-box; }
+label:has(> input[type=checkbox]) { display: flex; align-items: center; gap: 8px; }
+input[type=checkbox] { width: auto; margin: 0; padding: 0; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 button { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid #b8c1be; background: #fff; cursor: pointer; }
 button:hover { border-color: #0f766e; }

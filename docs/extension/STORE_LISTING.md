@@ -24,7 +24,8 @@ Choose a tab, press Start, reproduce the problem, press Stop. BugReel captures t
 Honest by design
 • The Playwright draft is labelled UNVERIFIED. BugReel never runs it and never claims the bug was reproduced.
 • Typed text is not recorded unless you turn it on for a session. Password fields and fields that look sensitive are never read.
-• Request and response bodies, headers, cookies, and page storage are never collected. URLs and messages are redacted on a best-effort basis.
+• Request and response bodies, headers, cookies, and page storage are never collected. URLs and messages are redacted on a best-effort basis; names and other personal text are not reliably detected, so review exports before sharing.
+• Deleting a session removes it from BugReel; files you already exported stay in your downloads folder.
 • Screenshots are taken only on request, are shown to you first, and are excluded from exports until you include them.
 • Everything stays in your Chrome profile. No account, no server, no analytics.
 
@@ -91,5 +92,7 @@ Enter in the "Notes for reviewers" field (adapt paths):
 - That BugReel "collects no data" (it handles user data locally).
 - That it "never modifies pages" (it injects an indicator and an isolated-world script).
 - That screenshots exclude embedded frames or sensitive text.
+- That redaction removes names or all personal data, or that stored data is encrypted.
+- That the extension was tested on every Chrome version from the declared minimum (120); only Chromium 153 has been tested.
 - That the debugger permission review has a known duration or outcome.
 - That any exported test was verified, passed, or reproduced the bug.

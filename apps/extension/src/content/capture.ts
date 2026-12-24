@@ -12,17 +12,27 @@ const scope = globalThis as Scope;
 const TEXT_TYPES = ['', 'text', 'search', 'url', 'number', 'email', 'tel', 'password', 'date', 'datetime-local', 'month', 'time', 'week'];
 const TEST_ATTRIBUTES = ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
 const INTERACTIVE = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [onclick], [tabindex]:not([tabindex="-1"])';
+// Regions whose text is typed by the user. Inputs hold no text nodes; a textarea's can mirror its value (React does this).
+const EDITABLE = '[contenteditable=""], [contenteditable="true" i], [contenteditable="plaintext-only" i], [role="textbox"], [role="searchbox"], textarea';
 const ROLE_QUERY: Record<AriaRole, string> = {
   button: 'button, input[type="submit" i], input[type="button" i], input[type="reset" i], input[type="image" i], [role="button"]',
   link: 'a[href], [role="link"]', checkbox: 'input[type="checkbox" i], [role="checkbox"]', radio: 'input[type="radio" i], [role="radio"]',
   tab: '[role="tab"]', menuitem: '[role="menuitem"]', option: 'option, [role="option"]', switch: '[role="switch"]',
   textbox: 'input, textarea, [role="textbox"]', combobox: 'select, input[list], [role="combobox"]', searchbox: 'input[type="search" i], [role="searchbox"]', spinbutton: 'input[type="number" i], [role="spinbutton"]',
 };
-const SENSITIVE_HINT = /pass(word|code|phrase)?|pwd|secret|token|otp|one.?time|2fa|mfa|totp|\bpin\b|ssn|social.?security|tax.?id|cvv|cvc|csc|card.?(number|no)|cc.?num|credit|iban|account.?(number|no)|routing|sort.?code|api.?key|private.?key|security.?(code|answer|question)|birth|dob\b|salary|passport|licen[cs]e.?(number|no)/i;
+const SENSITIVE_HINT = new RegExp([
+  /pass(?:word|code|phrase|port)|(?<!com|by|sur|tres|over|under)pass(?!eng|age|ing|ion|ive)|pwd|secret|token|otp|one.?time|2fa|mfa|totp|(?:2|two).?factor|\bpin\b/,
+  /verification|(?:verify|digit|sms|log.?in|access|auth\w*|confirmation).?code|code\b.{0,20}\b(?:sent|texted|emailed)\b|security.?(?:code|answer|question)|api.?key|private.?key/,
+  /(?<!head|micro|mega|ear)phone(?!tic|mes?\b)|\btel(?:no|nr|num|number)?\d*\b|(?<!auto)mobile|(?<!\bvoic)e-?mail|\be[ .]mail/,
+  /cvv|cvc|csc|card.?(?:number|no|holder)|cc.?num|name.?on.{0,5}card|expir(?:y|es|ation)|(?:card|\bcc).?exp\b|\bexp.?(?:date|month|year)\b|valid.?thru|credit|iban|account.?(?:number|no)|routing|sort.?code/,
+  /ssn|social.?security|tax.?id|birth|dob\b|salary|licen[cs]e.?(?:number|no)/,
+].map(pattern => pattern.source).join('|'), 'i');
 const SENSITIVE_AUTOCOMPLETE = /^(cc-|one-time-code|username|email|tel|bday|street-address|address-line|address-level|postal-code|name|given-name|family-name|additional-name|honorific|nickname|organization|webauthn|transaction|sex)/;
 
+/** Whether a field's names and labels suggest a secret or personal value. "homeTel" and "user_pin" are also tested as separate words. */
+export const looksSensitive = (text: string) => SENSITIVE_HINT.test(`${text} ${text.replace(/([a-z\d])([A-Z])|_/g, '$1 $2')}`);
+
 const count = (selector: string) => { try { return document.querySelectorAll(selector).length; } catch { return 0; } };
-const textOf = (node: Element) => plain((node as HTMLElement).innerText ?? node.textContent ?? '', 200);
 const redacted = (value: string) => redactText(value, 400) !== value;
 const autoId = (id: string) => id.length > 60 || /^\d|[0-9a-f]{8,}|\d{4,}|^:r|^(ember|react|mui|radix|headlessui|rc_|jsx-|__)/i.test(id);
 const isFormControl = (el: Element): el is HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
@@ -50,6 +60,19 @@ function roleOf(el: Element): AriaRole | undefined {
   return undefined;
 }
 
+const isEditable = (el: Element) => !!el.closest(EDITABLE) || (el instanceof HTMLElement && el.isContentEditable) || document.designMode === 'on';
+
+/** Visible text without the content of editable regions, which is what the user typed and never names anything. */
+function textOf(node: Element): string {
+  if (isEditable(node)) return '';
+  if (!node.querySelector(EDITABLE)) return plain((node as HTMLElement).innerText ?? node.textContent ?? '', 200);
+  return plain([...node.childNodes].map(child => {
+    if (!(child instanceof Element)) return child instanceof Text ? child.data : '';
+    const { display } = getComputedStyle(child);
+    return display === 'none' ? '' : display === 'inline' ? textOf(child) : ` ${textOf(child)} `;
+  }).join(''), 200);
+}
+
 function labelOf(el: Element) {
   const labelledBy = el.getAttribute('aria-labelledby');
   if (labelledBy) {
@@ -70,10 +93,11 @@ function accessibleName(el: Element) {
     if (type === 'submit' || type === 'reset' || type === 'button') return plain(el.value || (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : ''), 200);
     if (type === 'image') return plain(el.alt || '', 200);
   }
-  if (isFormControl(el)) return plain(el.getAttribute('title') || el.getAttribute('placeholder') || '', 200);
+  if (isFormControl(el) || isEditable(el)) return plain(el.getAttribute('title') || el.getAttribute('placeholder') || '', 200);
   const content = textOf(el);
   if (content) return content;
-  return plain(el.querySelector('img[alt]')?.getAttribute('alt') || el.getAttribute('title') || '', 200);
+  const image = [...el.querySelectorAll('img[alt]')].find(img => !isEditable(img));
+  return plain(image?.getAttribute('alt') || el.getAttribute('title') || '', 200);
 }
 
 function countRole(role: AriaRole, name: string) {
@@ -151,9 +175,9 @@ function describe(el: Element): { selector?: Selector; element: ElementInfo } {
   return { selector: selectorFor(el), element };
 }
 
-function shortName(el: Element) {
+function shortName(el: Element, kind = el.localName) {
   const name = accessibleName(el);
-  return `${el.localName}${name && !redacted(name) ? ` "${plain(name, 40)}"` : ''}`;
+  return `${kind}${name && !redacted(name) ? ` "${plain(name, 40)}"` : ''}`;
 }
 
 function sensitivity(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): ValueOmission | null {
@@ -165,7 +189,7 @@ function sensitivity(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElem
   if (el.closest('[data-private], [data-sensitive], [data-bugreel-private]')) return 'sensitive';
   if (el instanceof HTMLInputElement && ['email', 'tel', 'hidden'].includes(inputType(el))) return 'sensitive';
   if (autocomplete.some(token => SENSITIVE_AUTOCOMPLETE.test(token))) return 'sensitive';
-  if (SENSITIVE_HINT.test([el.getAttribute('name'), el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), labelOf(el)].join(' '))) return 'sensitive';
+  if (looksSensitive([el.getAttribute('name'), el.id, el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('placeholder'), labelOf(el)].join(' '))) return 'sensitive';
   return null;
 }
 
@@ -285,7 +309,7 @@ function main(config: Config) {
   document.addEventListener('input', event => {
     if (!event.isTrusted || !capturing()) return;
     const target = event.target;
-    if (target instanceof HTMLElement && target.isContentEditable) return unsupported('contenteditable', `Typing in the rich-text editor ${shortName(target)} cannot be replayed`, target);
+    if (target instanceof HTMLElement && target.isContentEditable) return unsupported('contenteditable', `Typing in ${shortName(target, 'the rich-text editor')} cannot be replayed`, target);
     if (!isTextField(target)) return;
     policy(target); // latch sensitivity when the edit happens, before the page can change the field's attributes
     lastInput = target;

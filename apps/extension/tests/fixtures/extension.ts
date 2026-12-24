@@ -127,7 +127,19 @@ export async function trapCaptureReads(context: BrowserContext, ids: string[], t
   })()`);
 }
 
-/** Reads recorded by trapCaptureReads; `reset` clears them. */
+/** Records reads of an element's own text (innerText, textContent) by the capture script, in the same log as trapCaptureReads. */
+export async function trapCaptureTextReads(context: BrowserContext, ids: string[]) {
+  await evaluateInCaptureWorld(context, `(() => {
+    const reads = globalThis.__bugreelTestReads ??= [];
+    for (const id of ${JSON.stringify(ids)}) for (const [proto, key] of [[HTMLElement.prototype, 'innerText'], [Node.prototype, 'textContent']]) {
+      const native = Object.getOwnPropertyDescriptor(proto, key);
+      Object.defineProperty(document.getElementById(id), key, { configurable: true, get() { reads.push(id); return native.get.call(this); } });
+    }
+    return true;
+  })()`);
+}
+
+/** Reads recorded by trapCaptureReads and trapCaptureTextReads; `reset` clears them. */
 export const captureReads = (context: BrowserContext, reset = false) =>
   evaluateInCaptureWorld<string[]>(context, `(() => { const reads = globalThis.__bugreelTestReads ?? []; const copy = [...reads]; if (${reset}) reads.length = 0; return copy; })()`);
 

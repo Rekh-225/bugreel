@@ -1,5 +1,6 @@
-import { activeState, captureReads, expect, interactions, readDb, serviceWorker, test, trapCaptureReads, waitForEvents } from './fixtures/extension';
-import { skipOnboarding, startRecording, stopRecording } from './fixtures/panel';
+import { activeState, captureReads, expect, interactions, readDb, serviceWorker, test, trapCaptureReads, trapCaptureTextReads, waitForEvents } from './fixtures/extension';
+import { downloadText, skipOnboarding, startRecording, stopRecording } from './fixtures/panel';
+import { LABELLED_FIELDS } from './fixtures/server';
 
 // Value reads are detected inside BugReel's isolated capture world (trapCaptureReads), where the capture script runs.
 // Throwing traps make any read fail loudly and break the event it belonged to; counting traps on fields that may be
@@ -173,4 +174,76 @@ test('Paused is shown only after the page confirms it; until then the page may s
   const stored = JSON.stringify((await readDb(panel)).events.filter(event => event.sessionId === sessionId));
   expect(stored).not.toContain('typed before the page paused');
   expect(stored).not.toContain('and after');
+});
+
+for (const recordValues of [false, true]) {
+  test(`text typed in an editor never names an element or a step, with value recording ${recordValues ? 'on' : 'off'}`, async ({ context, panel, site, server }) => {
+    await site.goto(server.url('/editor.html'));
+    await skipOnboarding(panel);
+    await startRecording(panel, { recordValues });
+    const sessionId = (await activeState(panel))!.sessionId;
+    await trapCaptureTextReads(context, ['editor', 'line', 'chip', 'plaintext', 'summary', 'message', 'aria-box', 'card-title']);
+
+    const typed = 'zebra salary 90k';
+    await site.locator('#line').click();
+    await site.keyboard.type(typed);
+    await site.locator('#plaintext').click();
+    await site.keyboard.type(typed);
+    await site.locator('#summary').click();
+    await site.keyboard.type(typed);
+    await site.locator('shadow-editor div').click();
+    await site.keyboard.type(typed);
+    await site.getByLabel('Message').pressSequentially('walrus note');
+    await site.waitForTimeout(5200);                         // past the 5 s limit on repeated notices for one editor
+    await site.locator('#line').click();
+    await site.keyboard.press('End');
+    await site.keyboard.type('!');
+    // Clicks on the editor's surroundings, on a widget inside it, and on elements labelled by it.
+    await site.locator('#card').click({ position: { x: 5, y: 5 } });
+    await site.locator('#plain').click({ position: { x: 5, y: 5 } });
+    for (const id of ['chip', 'aria-box', 'publish']) await site.locator(`#${id}`).click();
+    await expect(site.locator('#chip')).toHaveText(`${typed}!`);
+    await expect(site.locator('#aria-box')).toHaveText(`${typed}!`);
+    expect(await site.locator('#message').evaluate(node => node.textContent)).toBe('walrus note');
+
+    const events = await waitForEvents(panel, sessionId, list => interactions(list).filter(step => step.type === 'click').length >= 5);
+    const reads = await captureReads(context);
+    await stopRecording(panel);
+
+    const stored = JSON.stringify((await readDb(panel)).events);
+    const labels = [...await panel.getByTestId('step').allTextContents(), ...await panel.getByTestId('unsupported').allTextContents()].join('\n');
+    const exports = [];
+    for (const id of ['export-markdown', 'export-json', 'export-playwright']) exports.push((await downloadText(panel, id)).text);
+    for (const text of [stored, labels, ...exports]) {
+      expect(text).toContain('rich-text editor');
+      expect(text).not.toContain('zebra');
+      if (!recordValues) expect(text).not.toContain('walrus');
+    }
+
+    expect(new Set(reads)).toEqual(new Set(['card-title'])); // positive control: only the text outside the editors is read
+    const notices = events.filter(event => event.kind === 'unsupported').map(event => event.item.description);
+    expect(notices.filter(text => text === 'Typing in the rich-text editor cannot be replayed')).toHaveLength(3);
+    expect(notices).toContain('Typing in the rich-text editor "Summary" cannot be replayed');
+    const clicks = interactions(events).filter(step => step.type === 'click');
+    expect(clicks.map(step => [step.selector.value, step.element.text ?? null])).toEqual(expect.arrayContaining([['#card', 'Comments'], ['#plain', null], ['#chip', null], ['#aria-box', null], ['Publish', 'Publish']]));
+    expect(fills(events).map(step => [step.selector.value, step.value ?? null])).toEqual([['Message', recordValues ? 'walrus note' : null]]);
+  });
+}
+
+test('with value recording on, plain inputs that only a label identifies as contact, code, or payment fields are never read', async ({ context, panel, site, server }) => {
+  await site.goto(server.url('/fields.html'));
+  await skipOnboarding(panel);
+  await startRecording(panel, { recordValues: true });
+  const sessionId = (await activeState(panel))!.sessionId;
+  const ordinary = ['Home address', 'Full name', 'Passenger name'];
+  const ids = (labels: string[]) => labels.map(label => `f${LABELLED_FIELDS.indexOf(label)}`);
+  const sensitive = LABELLED_FIELDS.filter(label => !ordinary.includes(label));
+  await trapCaptureReads(context, ids(sensitive), true);
+  await trapCaptureReads(context, ids(ordinary), false);
+  for (const label of LABELLED_FIELDS) await site.getByLabel(label).fill(`typed in ${label}`);
+  await site.waitForTimeout(800);
+  expect(await captureReads(context)).toEqual(ids(ordinary)); // positive control: the ordinary fields are read once each
+  const events = await waitForEvents(panel, sessionId, list => fills(list).length >= LABELLED_FIELDS.length);
+  await stopRecording(panel);
+  expect(fills(events).map(step => [step.selector.value, step.value ?? step.valueOmitted])).toEqual(LABELLED_FIELDS.map(label => [label, ordinary.includes(label) ? `typed in ${label}` : 'sensitive']));
 });

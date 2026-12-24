@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { checkCommand, detachReason, finishSession, interruption, orphanedSessions } from '../src/background/lifecycle';
 import { consoleItem, exceptionItem, httpItem, parsePayload, pngSize, selectorLooksSensitive, transportItem } from '../src/background/transform';
+import { looksSensitive } from '../src/content/capture';
 import { recordability } from '../src/shared/urls';
 import type { SessionRecord } from '../src/shared/types';
 
@@ -104,4 +105,21 @@ test('recordability explains restricted, local, and non-web pages', () => {
   expect(recordability('https://chromewebstore.google.com/detail/x')).toMatchObject({ supported: false, reason: expect.stringContaining('Chrome Web Store') });
   expect(recordability(undefined)).toMatchObject({ supported: false });
   expect(recordability('about:blank')).toMatchObject({ supported: false });
+});
+
+test('field names and labels that suggest a secret or contact detail are sensitive; ordinary ones are not', () => {
+  for (const text of [
+    // Covered since the first version; none of these may be lost.
+    'Password', 'userpass', 'txtPass', 'pass', 'passwd', 'passcode', 'Passphrase', 'passkey', 'bypassword', 'Passport', 'pwd', 'Client secret', 'accessToken', 'otp', 'One-time code', 'oneTimeCode', '2FA', 'mfa', 'totp', 'PIN',
+    'ssn', 'Social security number', 'Tax ID', 'CVV', 'cvc', 'CSC', 'cardNumber', 'card_no', 'ccnum', 'Credit limit', 'IBAN', 'Account number', 'Routing', 'Sort code', 'API key', 'privateKey',
+    'Security code', 'Security question', 'Birth date', 'dob', 'Salary', 'Licence number', 'license no',
+    'Phone', 'telephone', 'phoneNumber', 'phonetype', 'Tel', 'Tel.', 'tel_no', 'homeTel', 'tel2', 'Mobile', 'mobile_number',
+    'Email', 'E-mail address', 'e mail', 'userEmail', 'user_email', 'billingemail', 'invoicemail',
+    'Verification code', 'Verify code', 'Six digit code we sent you', 'Enter the 6-digit code', 'SMS code', 'Login code', 'authenticator code', 'Two-factor code', 'user_pin',
+    'Card holder', 'cardholder', 'Name on card', 'Name on the card', 'Expiry', 'Expiration date', 'Expires', 'exp_month', 'expYear', 'cardExp', 'Valid thru',
+  ]) expect(looksSensitive(text), text).toBe(true);
+  for (const text of [
+    'Passenger name', 'passengerName', 'Compass heading', 'Bypass cache', 'Passive mode', 'Passage', 'Full name', 'Home address', 'City', 'Postal code', 'Country code', 'Coupon code', 'Promo code', 'Notes', 'Search', 'Order notes', 'Unlock word',
+    'Hotel', 'Intel model', 'Telescope', 'Automobile make', 'Headphones', 'Microphone', 'Phonetic spelling', 'Voicemail greeting', 'The mailing list', 'Female', 'Card title', 'Experience', 'Export name', 'Shipping method', 'Quantity',
+  ]) expect(looksSensitive(text), text).toBe(false);
 });

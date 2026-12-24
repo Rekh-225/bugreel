@@ -70,6 +70,31 @@ document.getElementById('reveal').addEventListener('click', () => {
 });
 `);
 
+// Editable regions that have no authored name, inside or next to elements that do get clicked. The page copies the typed
+// text the way real editors do: into a non-editable chip inside the editor, an ARIA text box, and (like React) the
+// textarea's own text node. "Summary" is the editor whose author did name it.
+const editorPage = page('Editor fixture', `
+<h1>Editor fixture</h1>
+<div id="card" tabindex="0" style="padding:20px;border:1px solid"><b id="card-title">Comments</b>
+  <div id="editor" contenteditable="true" style="border:1px solid;min-height:30px"><p id="line"><br></p><p contenteditable="false"><button id="chip"></button></p></div>
+</div>
+<div id="plain" style="padding:20px;border:1px solid"><div id="plaintext" contenteditable="plaintext-only" style="min-height:20px;border:1px solid"></div></div>
+<div id="summary" contenteditable title="Summary" style="min-height:20px;border:1px solid"></div>
+<label>Message <textarea id="message"></textarea></label>
+<div id="aria-box" role="textbox" tabindex="0" style="min-height:20px;border:1px solid"></div>
+<button id="publish" aria-labelledby="editor">Publish</button>
+<shadow-editor></shadow-editor>
+<p id="result" role="status"></p>`, `
+customElements.define('shadow-editor', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<div contenteditable="true" style="min-height:20px;border:1px solid"></div>'; } });
+const line = document.getElementById('line'), message = document.getElementById('message');
+document.getElementById('editor').addEventListener('input', () => { for (const id of ['chip', 'aria-box']) document.getElementById(id).textContent = line.textContent; });
+message.addEventListener('input', () => { message.defaultValue = message.value; });
+`);
+
+// Plain text inputs that only their label identifies: no telling type, autocomplete, name, or id.
+export const LABELLED_FIELDS = ['Phone', 'E-mail address', 'Verification code', 'Six digit code we sent you', 'Card holder', 'Expiry', 'Home address', 'Full name', 'Passenger name'];
+const fieldsPage = page('Labelled fields', `<h1>Labelled fields</h1>${LABELLED_FIELDS.map((label, index) => `<label>${label} <input id="f${index}"></label>`).join('')}`);
+
 // A page where an unrelated origin fails with the same path, method, and status as the recorded site, both on
 // load (a decoy that fires before any step) and, with ?only=decoy, instead of the recorded site.
 const decoyPage = (crossOrigin: string) => page('Decoy', `
@@ -123,6 +148,8 @@ export async function startFixtureServer(): Promise<FixtureServer> {
     if (url.pathname === '/' || url.pathname === '/app.html' || url.pathname.startsWith('/app/')) return html(appPage(`http://localhost:${port}`));
     if (url.pathname === '/second.html') return html(page('Second page', '<h1>Second page</h1><button id="second-action">Continue</button><button id="second-error">Second error</button><a href="/app.html">Back to shop</a><p id="result"></p>', "document.getElementById('second-action').addEventListener('click', () => { document.getElementById('result').textContent = 'Continued'; }); document.getElementById('second-error').addEventListener('click', () => console.error('Second page error'));"));
     if (url.pathname === '/privacy.html') return html(privacyPage);
+    if (url.pathname === '/editor.html') return html(editorPage);
+    if (url.pathname === '/fields.html') return html(fieldsPage);
     if (url.pathname === '/decoy.html') return html(decoyPage(`http://localhost:${port}`));
     if (url.pathname === '/exceptions.html') return html(exceptionsPage);
     if (url.pathname === '/frame.html') return html(page('Frame', '<button id="in-frame">Inside frame</button><button id="frame-error">Frame error</button><button id="frame-throw">Frame throw</button><button id="frame-fetch">Frame fetch</button>', `

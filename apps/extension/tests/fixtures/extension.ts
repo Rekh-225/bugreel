@@ -91,6 +91,46 @@ export async function waitForEvents(panel: Page, sessionId: string, predicate: (
 
 export const interactions = (events: any[]) => events.filter(event => event.kind === 'interaction').map(event => event.event); // eslint-disable-line @typescript-eslint/no-explicit-any
 
+export async function serviceWorker(context: BrowserContext) {
+  return context.serviceWorkers()[0] ?? context.waitForEvent('serviceworker');
+}
+
+/**
+ * Evaluates an expression in BugReel's own isolated capture world of the recorded tab, through the extension's
+ * debugger session. Page (main-world) scripts cannot observe that world: DOM wrappers and their properties are
+ * per world, so a value trap defined by the page never sees reads made by the capture script.
+ */
+export async function evaluateInCaptureWorld<T = unknown>(context: BrowserContext, expression: string): Promise<T> {
+  return (await serviceWorker(context)).evaluate(async source => {
+    const { active } = await chrome.storage.session.get('active') as { active?: { tabId: number; contextId?: number } };
+    if (active?.contextId === undefined) throw new Error('No active capture world.');
+    const response = await chrome.debugger.sendCommand({ tabId: active.tabId }, 'Runtime.evaluate', { expression: source, contextId: active.contextId, returnByValue: true }) as { result: { value?: unknown }; exceptionDetails?: { text?: string } };
+    if (response.exceptionDetails) throw new Error(`Capture-world evaluation failed: ${response.exceptionDetails.text}`);
+    return response.result.value;
+  }, expression) as Promise<T>;
+}
+
+/**
+ * Installs `value` getters on the given fields inside the capture world. Every read by the capture script is recorded;
+ * with `throwOnRead` the read also throws, so the event it belonged to cannot be stored either.
+ */
+export async function trapCaptureReads(context: BrowserContext, ids: string[], throwOnRead: boolean) {
+  await evaluateInCaptureWorld(context, `(() => {
+    const reads = globalThis.__bugreelTestReads ??= [];
+    for (const id of ${JSON.stringify(ids)}) {
+      const element = document.getElementById(id);
+      let proto = Object.getPrototypeOf(element), native;
+      while (proto && !(native = Object.getOwnPropertyDescriptor(proto, 'value'))) proto = Object.getPrototypeOf(proto);
+      Object.defineProperty(element, 'value', { configurable: true, get() { reads.push(id); if (${throwOnRead}) throw new Error('value of #' + id + ' was read'); return native.get.call(this); }, set(value) { native.set.call(this, value); } });
+    }
+    return true;
+  })()`);
+}
+
+/** Reads recorded by trapCaptureReads; `reset` clears them. */
+export const captureReads = (context: BrowserContext, reset = false) =>
+  evaluateInCaptureWorld<string[]>(context, `(() => { const reads = globalThis.__bugreelTestReads ?? []; const copy = [...reads]; if (${reset}) reads.length = 0; return copy; })()`);
+
 /** Stops the extension service worker through the DevTools protocol to simulate an MV3 idle shutdown. */
 export async function stopServiceWorker(context: BrowserContext, page: Page) {
   const cdp = await context.newCDPSession(page);

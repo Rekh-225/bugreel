@@ -50,7 +50,9 @@ if (location.pathname === '/app/settings') result.textContent = 'Settings view';
 `);
 }
 
-// Fields whose value getter records the access and throws: any read by the capture script fails loudly.
+// Privacy fields. Value reads are detected by traps the tests install inside the capture world
+// (trapCaptureReads); traps defined here, in the page's own world, could not see the capture script's reads.
+// "Unlock word" is a password field whose name and label match no sensitive-name heuristic; "Show" reveals it.
 const privacyPage = page('Privacy fixture', `
 <h1>Privacy fixture</h1>
 <label for="pw">Password</label><input id="pw" type="password">
@@ -58,17 +60,14 @@ const privacyPage = page('Privacy fixture', `
 <label for="trapped">Trapped text</label><input id="trapped" type="text">
 <label for="notes">Notes</label><input id="notes" type="text">
 <label for="ssn">Social security number</label><input id="ssn" type="text">
+<label for="unlock">Unlock word</label><input id="unlock" type="password" name="unlock">
+<button id="reveal">Show</button>
 <button id="noop">Do nothing</button>
 <p id="result" role="status"></p>`, `
-window.__reads = [];
-for (const id of ['pw', 'email', 'trapped', 'ssn']) {
-  const element = document.getElementById(id);
-  Object.defineProperty(element, 'value', {
-    configurable: true,
-    get() { window.__reads.push(id); throw new Error('value of #' + id + ' was read'); },
-    set() { window.__reads.push(id + ':set'); },
-  });
-}
+document.getElementById('reveal').addEventListener('click', () => {
+  const field = document.getElementById('unlock');
+  field.type = field.type === 'password' ? 'text' : 'password';
+});
 `);
 
 // A page where an unrelated origin fails with the same path, method, and status as the recorded site, both on
@@ -92,6 +91,27 @@ document.getElementById('reset').addEventListener('click', async () => {
 });
 `);
 
+// Uncaught exceptions of four kinds. ?mode=healthy throws nothing; ?mode=decoy throws the same text with a different
+// error type (or an Error instead of a thrown string); ?mode=extended throws the same type with a longer message that
+// starts with the recorded one. Neither variant may satisfy a draft recorded on the real page.
+const exceptionsPage = page('Exceptions', `
+<h1>Exceptions</h1>
+<button id="throw-error">Throw Error</button>
+<button id="throw-type-error">Throw TypeError</button>
+<button id="throw-custom">Throw custom error</button>
+<button id="throw-string">Throw string</button>
+<p id="result" role="status"></p>`, `
+const mode = new URLSearchParams(location.search).get('mode');
+class CheckoutError extends Error { constructor(message) { super(message); this.name = 'CheckoutError'; } }
+const later = fn => () => { document.getElementById('result').textContent = 'clicked'; if (mode !== 'healthy') setTimeout(fn, 0); };
+const decoy = mode === 'decoy';
+const more = mode === 'extended' ? ' totals on another page' : '';
+document.getElementById('throw-error').addEventListener('click', later(() => { throw new (decoy ? RangeError : Error)('Plain failure while rendering cart' + more); }));
+document.getElementById('throw-type-error').addEventListener('click', later(() => { if (decoy) throw new Error("Cannot read properties of null (reading 'cart')"); if (more) throw new TypeError("Cannot read properties of null (reading 'cart')" + more); const cart = null; return cart.cart; }));
+document.getElementById('throw-custom').addEventListener('click', later(() => { throw decoy ? new Error('Custom failure while rendering cart') : new CheckoutError('Custom failure while rendering cart' + more); }));
+document.getElementById('throw-string').addEventListener('click', later(() => { throw decoy ? new Error('String thrown while rendering cart') : 'String thrown while rendering cart' + more; }));
+`);
+
 export type FixtureServer = { origin: string; otherOrigin: string; url: (path: string) => string; close: () => Promise<void> };
 
 export async function startFixtureServer(): Promise<FixtureServer> {
@@ -104,6 +124,7 @@ export async function startFixtureServer(): Promise<FixtureServer> {
     if (url.pathname === '/second.html') return html(page('Second page', '<h1>Second page</h1><button id="second-action">Continue</button><button id="second-error">Second error</button><a href="/app.html">Back to shop</a><p id="result"></p>', "document.getElementById('second-action').addEventListener('click', () => { document.getElementById('result').textContent = 'Continued'; }); document.getElementById('second-error').addEventListener('click', () => console.error('Second page error'));"));
     if (url.pathname === '/privacy.html') return html(privacyPage);
     if (url.pathname === '/decoy.html') return html(decoyPage(`http://localhost:${port}`));
+    if (url.pathname === '/exceptions.html') return html(exceptionsPage);
     if (url.pathname === '/frame.html') return html(page('Frame', '<button id="in-frame">Inside frame</button><button id="frame-error">Frame error</button><button id="frame-throw">Frame throw</button><button id="frame-fetch">Frame fetch</button>', `
 document.getElementById('frame-error').addEventListener('click', () => console.error('FRAME_ONLY_ERROR from the embedded frame'));
 document.getElementById('frame-throw').addEventListener('click', () => { setTimeout(() => { throw new Error('FRAME_ONLY_EXCEPTION'); }, 0); });

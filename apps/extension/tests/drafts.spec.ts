@@ -50,6 +50,48 @@ test('transport signature: only the recorded origin satisfies the draft, and a d
   expect(decoy.output).toContain(`Expected GET ${server.origin}/api/reset to fail, as recorded`);
 });
 
+test('uncaught exceptions (Error, TypeError, custom error, thrown string): each exported draft passes on the failing page and fails without it, with a different type, or with a longer message', async ({ panel, site, server }, testInfo) => {
+  test.setTimeout(400_000);
+  await site.goto(server.url('/exceptions.html'));
+  await skipOnboarding(panel);
+  await startRecording(panel);
+  const sessionId = (await activeState(panel))!.sessionId;
+  const kinds = [
+    { button: 'Throw Error', text: 'Error: Plain failure while rendering cart' },
+    { button: 'Throw TypeError', text: "TypeError: Cannot read properties of null (reading 'cart')" },
+    { button: 'Throw custom error', text: 'CheckoutError: Custom failure while rendering cart' },
+    { button: 'Throw string', text: 'String thrown while rendering cart' },
+  ];
+  const observed: string[] = [];
+  for (const kind of kinds) {
+    const [error] = await Promise.all([site.waitForEvent('pageerror'), site.getByRole('button', { name: kind.button, exact: true }).click()]);
+    observed.push(error.name ? `${error.name}: ${error.message}` : error.message);
+  }
+  // What the extension stores is what a draft rebuilds from Playwright's pageerror for the same throw.
+  const events = await waitForEvents(panel, sessionId, list => list.filter(event => event.kind === 'console' && event.item.kind === 'exception').length === kinds.length);
+  expect(events.filter(event => event.kind === 'console').map(event => event.item.message)).toEqual(kinds.map(kind => kind.text));
+  expect(observed).toEqual(kinds.map(kind => kind.text));
+  await stopRecording(panel);
+
+  const startUrl = `page.goto("${server.url('/exceptions.html')}")`;
+  for (const [index, kind] of kinds.entries()) {
+    const item = panel.getByTestId('evidence-item').filter({ hasText: kind.text });
+    await expect(item).toHaveCount(1);
+    await item.getByTestId('signature').check();
+    const draft = (await downloadText(panel, 'export-playwright')).text;
+    expect(draft).toContain(`pageErrors.some(text => text === ${JSON.stringify(kind.text)} || text.startsWith(${JSON.stringify(`${kind.text}\n`)}))`);
+    const real = await runDraft(testInfo.outputPath(`real-${index}`), draft);
+    expect(real.exit, `${kind.button}: ${real.output}`).toBe(0);
+    for (const mode of ['healthy', 'decoy', 'extended']) {
+      const variant = draft.replace(startUrl, `page.goto("${server.url(`/exceptions.html?mode=${mode}`)}")`);
+      expect(variant).not.toBe(draft);
+      const run = await runDraft(testInfo.outputPath(`${mode}-${index}`), variant);
+      expect(run.exit, `${kind.button} on ${mode}: ${run.output}`).not.toBe(0);
+      expect(run.output).toContain('Expected the recorded uncaught exception');
+    }
+  }
+});
+
 test('console.assert: the captured message is what Playwright replays, and the draft listens for assert messages', async ({ panel, site }, testInfo) => {
   test.setTimeout(120_000);
   await skipOnboarding(panel);

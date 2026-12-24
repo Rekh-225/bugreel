@@ -157,6 +157,19 @@ document.getElementById('throw-custom').addEventListener('click', later(() => { 
 document.getElementById('throw-string').addEventListener('click', later(() => { throw decoy ? new Error('String thrown while rendering cart') : 'String thrown while rendering cart' + more; }));
 `);
 
+// console.error calls whose arguments are not all text. ?mode=healthy logs unrelated errors instead.
+const consolePage = page('Console arguments', `
+<h1>Console arguments</h1>
+<button id="object">Text and object</button>
+<button id="error">Error and text</button>
+<button id="only">Object only</button>
+<p id="result" role="status"></p>`, `
+const log = (id, ...args) => document.getElementById(id).addEventListener('click', () => { console.error(...(new URLSearchParams(location.search).get('mode') === 'healthy' ? ['Unrelated', { status: 500 }] : args)); document.getElementById('result').textContent = 'logged ' + id; });
+log('object', 'Saving the order failed', { status: 500, reason: 'db' }, 'after 3 attempts');
+log('error', new TypeError('Cannot save the order'), 'after 3 attempts');
+log('only', { status: 500, reason: 'db' }, 'while saving the order');
+`);
+
 export type FixtureServer = { origin: string; otherOrigin: string; url: (path: string) => string; close: () => Promise<void> };
 
 export async function startFixtureServer(): Promise<FixtureServer> {
@@ -174,6 +187,7 @@ export async function startFixtureServer(): Promise<FixtureServer> {
     if (url.pathname === '/results') return html(resultsPage);
     if (url.pathname === '/decoy.html') return html(decoyPage(`http://localhost:${port}`));
     if (url.pathname === '/exceptions.html') return html(exceptionsPage);
+    if (url.pathname === '/console.html') return html(consolePage);
     if (url.pathname === '/frame.html') return html(page('Frame', '<button id="in-frame">Inside frame</button><button id="frame-error">Frame error</button><button id="frame-throw">Frame throw</button><button id="frame-fetch">Frame fetch</button>', `
 document.getElementById('frame-error').addEventListener('click', () => console.error('FRAME_ONLY_ERROR from the embedded frame'));
 document.getElementById('frame-throw').addEventListener('click', () => { setTimeout(() => { throw new Error('FRAME_ONLY_EXCEPTION'); }, 0); });

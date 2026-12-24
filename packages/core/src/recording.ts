@@ -266,6 +266,9 @@ const omissionText: Record<ValueOmission, string> = {
   'not-recorded': 'typed-value recording was off for this session',
 };
 
+/** Stands in for a console.error call that printed nothing. */
+export const EMPTY_CONSOLE_ERROR = '(empty console error)';
+
 /** Minimum length for a console or exception substring assertion to be meaningful. */
 export const MIN_SIGNATURE_TEXT = 8;
 
@@ -275,6 +278,15 @@ export function signatureText(message: string) {
   const best = (parts[0] || '').slice(0, 120).trim();
   return best.length >= MIN_SIGNATURE_TEXT ? best : null;
 }
+
+/** Marks a console argument that is not plain text ("{Object…}"), or text left out after one ("{…}"). */
+const OMITTED_ARGUMENT = /\{[^{}…]*…\}/;
+
+/**
+ * The part of a console message a draft can look for: only the text before the first argument that is not plain text.
+ * Playwright prints objects by their content and errors with their stack, so nothing from there on would match.
+ */
+export const consoleSignatureText = (message: string) => message === EMPTY_CONSOLE_ERROR ? null : signatureText(message.split(OMITTED_ARGUMENT)[0]);
 
 /**
  * Whether a draft can observe an uncaught exception's recorded text. Chrome reports the exception as V8's header
@@ -315,6 +327,7 @@ export function networkSignatureTarget(url: string): { origin: string; pathname:
  * assert on it. The side panel uses the same answer before it offers an item as the one to check for.
  */
 export function assertionGap(item: ConsoleItem | NetworkItem): string | null {
+  if (item.kind === 'console' && !consoleSignatureText(item.message) && (item.message === EMPTY_CONSOLE_ERROR || OMITTED_ARGUMENT.test(item.message))) return 'The selected console message does not start with enough text to assert on: objects are recorded by type only, and their content is not. Add an assertion manually.';
   if ((item.kind === 'console' || item.kind === 'exception') && !signatureText(item.message)) return 'The selected console evidence is too redacted to assert on. Add an assertion manually.';
   if (item.kind === 'exception' && !exceptionTextReplayable(item.message)) return 'The selected exception text contains a ":" that Playwright\'s pageerror event does not preserve, so no assertion was generated. Add an assertion manually.';
   if ((item.kind === 'http' || item.kind === 'transport') && !networkSignatureTarget(item.url)) return 'The selected network evidence has no usable http(s) URL to assert on (its path may contain redacted values, which are not executable). Add an assertion manually.';
@@ -375,6 +388,9 @@ export function buildRecording(input: RecordingInput): BugReelRecording {
   } else notes.push('No failure evidence was selected, so the draft contains no assertion. Add one that checks the reported actual behaviour.');
   if (assertion === 'failure-signature' && failureItem?.kind === 'exception' && exceptionMatch(failureItem.message) !== 'exact') {
     notes.push('The recorded exception text was redacted, shortened, or contains a URL, so the assertion only checks part of it; a different exception sharing that text would also satisfy it.');
+  }
+  if (assertion === 'failure-signature' && failureItem?.kind === 'console' && OMITTED_ARGUMENT.test(failureItem.message)) {
+    notes.push('The recorded console message includes an object or an error, so the assertion only checks the text before it; a different message starting with that text would also satisfy it.');
   }
   if (assertion === 'failure-signature') notes.push('The generated assertion checks that the selected failure still occurs. It passes while the bug is present; it is not a fix verification.');
 

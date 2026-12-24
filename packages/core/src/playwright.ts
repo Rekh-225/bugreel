@@ -1,5 +1,5 @@
 import type { BugReelRecording, RecordingAction } from './recording';
-import { exceptionMatch, networkSignatureTarget, signatureText, triggerActionIndex } from './recording';
+import { consoleSignatureText, exceptionMatch, networkSignatureTarget, signatureText, triggerActionIndex } from './recording';
 import { comment, literal, locatorSource, plain } from './source';
 
 const I2 = '  ';
@@ -88,7 +88,7 @@ export function generatePlaywright(recording: BugReelRecording): string {
       checks.push(`${I4}await expect.poll(() => failedRequests.some(request => { const url = new URL(request.url); return request.method === ${literal(failure.method)} && ${matchUrl('url')}; }), { message: ${literal(`Expected ${where} to fail, as recorded`)}, timeout: FAILURE_TIMEOUT }).toBe(true);`);
     }
   } else if (failure && (failure.kind === 'console' || failure.kind === 'exception')) {
-    const text = signatureText(failure.message)!;
+    const text = (failure.kind === 'console' ? consoleSignatureText : signatureText)(failure.message)!;
     if (failure.kind === 'console') {
       // Recordings from earlier versions have no consoleType; they only ever recorded console.error.
       const type = failure.consoleType ?? 'error';

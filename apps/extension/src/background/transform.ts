@@ -1,6 +1,6 @@
 // Pure transformations from untrusted inputs (content-script payloads and CDP events) to stored evidence.
 import {
-  ARIA_ROLES, SELECTOR_KINDS, UNSUPPORTED_REASONS, plain, redactText, sanitizeUrl,
+  ARIA_ROLES, EMPTY_CONSOLE_ERROR, MAX_MESSAGE_LENGTH, SELECTOR_KINDS, UNSUPPORTED_REASONS, plain, redactText, sanitizeUrl,
   type ConsoleItem, type ElementInfo, type NetworkItem, type RecordedEvent, type SanitizeOptions, type Selector, type UnsupportedReason, type ValueOmission,
 } from '../../../../packages/core/src/index';
 import { MAX_PAYLOAD_BYTES } from '../shared/limits';
@@ -104,6 +104,24 @@ export function formatRemoteObject(object: RemoteObject) {
   return object.description || object.type || '';
 }
 
+// Separates arguments that Playwright prints differently. Redaction sees it as whitespace, so a secret that follows
+// its name in another argument is still recognised.
+const BOUNDARY = '\u2028';
+
+/** Console arguments as text. Objects become "{Object…}" and text after an error is preceded by "{…}", because
+ *  Playwright prints an object's content and an error's stack there: a draft can only look for what comes before. */
+function consoleText(args: RemoteObject[], addresses?: SanitizeOptions) {
+  const joined = args.map((arg, index) => {
+    if (arg.subtype === 'null') return 'null';
+    const text = formatRemoteObject(arg).replaceAll(BOUNDARY, ' ');
+    if (arg.subtype === 'error') return index < args.length - 1 ? text + BOUNDARY : text;
+    if (arg.type !== 'object' && arg.type !== 'function') return text;
+    return `${BOUNDARY}{${arg.type === 'function' ? 'function' : plain(text.replace(/[{}…]/g, ''), 40).replace('…', '')}…}`;
+  }).join(' ');
+  const text = redactText(joined, undefined, addresses).replace(/ ?\u2028\s*(?=\{[^{}…]*…\})/g, ' ').replace(/ ?\u2028 ?/g, ' {…} ').trim();
+  return text.length > MAX_MESSAGE_LENGTH ? `${text.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : text;
+}
+
 function frames(callFrames: CallFrame[] | undefined, addresses?: SanitizeOptions) {
   return (callFrames ?? []).slice(0, 5).map(frame => plain(`${frame.functionName || '<anonymous>'} (${frame.url ? sanitizeUrl(frame.url, addresses).url : 'unknown'}:${(frame.lineNumber ?? 0) + 1}:${(frame.columnNumber ?? 0) + 1})`, 300));
 }
@@ -118,7 +136,7 @@ const clock = (startedAt: string, now: number) => ({ timestamp: new Date(now).to
 export function consoleItem(params: { type?: string; args?: RemoteObject[]; stackTrace?: { callFrames?: CallFrame[] } }, id: string, startedAt: string, now: number, addresses?: SanitizeOptions): ConsoleItem | null {
   if (params.type !== 'error' && params.type !== 'assert') return null;
   // console.assert(false, ...) reports only the message arguments; Playwright's ConsoleMessage.text() does the same.
-  const message = redactText((params.args ?? []).slice(0, 20).map(formatRemoteObject).join(' ') || (params.type === 'assert' ? 'Assertion failed' : '(empty console error)'), undefined, addresses);
+  const message = consoleText((params.args ?? []).slice(0, 20), addresses) || (params.type === 'assert' ? 'Assertion failed' : EMPTY_CONSOLE_ERROR);
   const stack = frames(params.stackTrace?.callFrames, addresses);
   return { id, kind: 'console', consoleType: params.type, message, ...clock(startedAt, now), ...location(params.stackTrace?.callFrames?.[0], addresses), ...(stack.length ? { stack } : {}) };
 }

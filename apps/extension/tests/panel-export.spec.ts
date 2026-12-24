@@ -128,3 +128,22 @@ test('at 320 px a long save error leaves Go to export on screen and the toast ab
   await expect.poll(async () => (await box(bar(panel))).y - ((await box(toast)).y + (await box(toast)).height)).toBeGreaterThanOrEqual(0);
   expect(await panel.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
+
+test('a failed copy or download says so in the row whose button failed', async ({ panel }) => {
+  await record(panel);
+  await panel.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error('denied'));
+    document.execCommand = () => false;
+    URL.createObjectURL = () => { throw new Error('Simulated download failure'); };
+  });
+  const row = (name: string) => panel.locator('.export-row').filter({ has: panel.getByRole('heading', { name }) });
+  await panel.getByTestId('copy-markdown').click();
+  await expect(row('Markdown report').getByRole('alert')).toHaveText('Copying is not available here. Download the report instead.');
+  await expect(panel.getByTestId('error')).toHaveCount(1);
+  for (const [button, name] of [['export-playwright', 'Playwright draft'], ['export-json', 'JSON recording'], ['export-markdown', 'Markdown report']]) {
+    await panel.getByTestId(button).click();
+    await expect(row(name).getByRole('alert')).toHaveText('Simulated download failure');
+    await expect(panel.getByTestId('error')).toHaveCount(1);
+  }
+});
+

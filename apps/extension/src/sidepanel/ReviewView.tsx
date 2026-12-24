@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ConsoleItem, NetworkItem } from '../../../../packages/core/src/index';
+import { assertionGap, type ConsoleItem, type NetworkItem } from '../../../../packages/core/src/index';
 import { putReview } from '../shared/db';
 import type { ReviewRecord } from '../shared/types';
 import { baseName, buildExport, copyText, download, formatDuration, formatElapsed, formatTime, loadSessionData, request, type SessionData } from './data';
@@ -24,7 +24,7 @@ function goToExport() {
   document.getElementById('export-heading')?.focus({ preventScroll: true });
 }
 
-/** A factual one-line title derived from the selected failure signature (never claims a cause). */
+/** A factual one-line title derived from the main error (never claims a cause). */
 export function titleFor(item: Evidence | undefined) {
   if (!item) return null;
   const text = item.kind === 'http' ? `${item.method} ${pathOf(item.url)} returns HTTP ${item.status}`
@@ -34,18 +34,27 @@ export function titleFor(item: Evidence | undefined) {
   return text.length > 120 ? `${text.slice(0, 119)}…` : text;
 }
 
+/** The item offered as the main error: the earliest included HTTP 5xx, otherwise the earliest included uncaught
+ *  exception, among those the draft can assert on. Console messages, 4xx, and transport failures are never offered. */
+function mainErrorCandidate(evidence: Evidence[], excluded: Set<string>) {
+  const usable = evidence.filter(item => !excluded.has(item.id) && assertionGap(item) === null);
+  return usable.find(item => item.kind === 'http' && Math.floor((item.status ?? 0) / 100) === 5) ?? usable.find(item => item.kind === 'exception');
+}
+
 type ExportKind = 'markdown' | 'json' | 'playwright' | 'screenshot';
 
 export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
   const [data, setData] = useState<SessionData | null | undefined>(undefined);
   const [review, setReview] = useState<ReviewRecord | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** `at` is the export row whose button failed; errors from other actions have none. */
+  const [error, setError] = useState<{ message: string; at?: ExportKind } | null>(null);
   const [save, setSave] = useState<{ state: 'saved' | 'saving' } | { state: 'failed'; reason: string }>({ state: 'saved' });
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** The latest edit until storage confirms it. */
   const unsaved = useRef<ReviewRecord | null>(null);
   const screenshotUrl = useScreenshotUrl(data?.screenshot);
   const includeShot = useRef<HTMLInputElement>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
   const toast = useToast();
 
   const reload = () => loadSessionData(sessionId).then(next => { setData(next ?? null); if (next) setReview(current => current ?? next.review); });
@@ -114,6 +123,13 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   const includedEvidence = evidence.filter(item => !excludedEvidence.has(item.id)).length;
   const host = new URL(session.startUrl).host;
   const suggestedTitle = titleFor(evidence.find(item => item.id === review.failureEvidenceId));
+  const offered = review.failureEvidenceId === null && !review.mainErrorDismissed ? mainErrorCandidate(evidence, excludedEvidence) : undefined;
+
+  /** Answers the main error prompt. The prompt goes away, so focus moves to the field below it. */
+  function answerPrompt(patch: Partial<ReviewRecord>) {
+    update(patch);
+    titleInput.current?.focus();
+  }
 
   const timeline = [
     ...data.actions.map(action => ({ at: action.elapsedMs, kind: 'action' as const, action })),
@@ -143,7 +159,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
       else if (kind === 'playwright') download(FILES.playwright, value.playwright, 'text/plain');
       else if (value.screenshotName && data!.screenshot) download(value.screenshotName, data!.screenshot.blob);
       toast.show(`Downloaded ${FILES[kind]}`);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Export failed.'); }
+    } catch (cause) { setError({ at: kind, message: cause instanceof Error ? cause.message : 'Export failed.' }); }
   }
 
   async function copy(kind: 'markdown' | 'playwright') {
@@ -153,7 +169,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
       const value = buildExport(current!);
       await copyText(kind === 'markdown' ? value.markdown : value.playwright);
       toast.show(kind === 'markdown' ? 'Report copied as Markdown' : 'Playwright draft copied');
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Copy failed.'); }
+    } catch (cause) { setError({ at: kind, message: cause instanceof Error ? cause.message : 'Copy failed.' }); }
   }
 
   /** Shows the screenshot section and focuses its include switch. A preview taller than the panel would push the switch
@@ -168,16 +184,17 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   }
 
   async function discardScreenshot() {
-    try { await request({ type: 'deleteScreenshot', sessionId }); setReview(value => value && { ...value, includeScreenshot: false }); await reload(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not discard the screenshot.'); }
+    try { await request({ type: 'deleteScreenshot', sessionId }); setReview(value => value && { ...value, includeScreenshot: false }); await reload(); } catch (cause) { setError({ message: cause instanceof Error ? cause.message : 'Could not discard the screenshot.' }); }
   }
 
   async function remove() {
-    try { await request({ type: 'deleteSession', sessionId }); onClose(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not delete the session.'); }
+    try { await request({ type: 'deleteSession', sessionId }); onClose(); } catch (cause) { setError({ message: cause instanceof Error ? cause.message : 'Could not delete the session.' }); }
   }
 
   const playwright = bundle?.value?.recording.playwright;
   const shot = !data.screenshot ? 'none' : review.includeScreenshot ? 'included' : 'excluded';
   const describedBy = playwright ? 'draft-unverified' : undefined;
+  const errorAt = (at?: ExportKind) => error && error.at === at ? <Notice tone="error" role="alert" testId="error">{error.message}</Notice> : null;
 
   return (
     <div className="stack review-page">
@@ -205,7 +222,19 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
       </section>
 
       <Section id="describe" step={1} title="Describe the bug">
-        <label className="field">Title<input data-testid="title" value={review.title} maxLength={200} placeholder={`Bug report for ${host}`} onChange={event => update({ title: event.target.value })} /></label>
+        {offered && (
+          <div className="main-error-prompt" role="group" aria-labelledby="main-error-question" data-testid="main-error-prompt">
+            <strong id="main-error-question">Is this the main error?</strong>
+            <code id="main-error-item">{offered.kind === 'http' ? `${offered.method} ${pathOf(offered.url)} → HTTP ${offered.status}` : titleFor(offered)}</code>
+            <div className="row">
+              <button className="sm" data-testid="main-error-use" aria-describedby="main-error-item main-error-effect"
+                onClick={() => answerPrompt({ failureEvidenceId: offered.id, ...(review.title.trim() ? {} : { title: titleFor(offered)! }) })}>Yes, use it</button>
+              <button className="sm" data-testid="main-error-dismiss" onClick={() => answerPrompt({ mainErrorDismissed: true })}>No</button>
+            </div>
+            <span id="main-error-effect" className="muted small">Sets what the test draft checks for, and the title if it is empty.</span>
+          </div>
+        )}
+        <label className="field">Title<input ref={titleInput} data-testid="title" value={review.title} maxLength={200} placeholder={`Bug report for ${host}`} onChange={event => update({ title: event.target.value })} /></label>
         {!review.title.trim() && suggestedTitle && (
           <button className="suggestion" data-testid="title-suggestion" onClick={() => update({ title: suggestedTitle })}>
             <Icon name="zap" size={13} /><span className="ellipsis">Use “{suggestedTitle}”</span>
@@ -250,37 +279,39 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
           </div>
         ) : (
           <>
-            <p className="muted small">Uncheck items to leave them out of the export. Optionally mark one item as the failure signature; the Playwright draft will assert that it occurs.</p>
-            <ul className="evidence" data-testid="evidence">
-              {evidence.map(item => {
-                const included = !excludedEvidence.has(item.id);
-                const signature = review.failureEvidenceId === item.id;
-                return (
-                  <li key={item.id} data-testid="evidence-item" className={`${included ? '' : 'excluded'} ${signature ? 'signature' : ''}`}>
-                    <div className="evidence-head">
-                      <span className={`kind ${item.kind}`}><Icon name={item.icon} size={14} /></span>
-                      <strong className="evidence-label">{item.label}</strong>
-                      {!included && <span className="badge">Not included</span>}
-                      <span className="step-time">+{formatElapsed(item.elapsedMs)}</span>
-                    </div>
-                    <code className="detail">{item.detail}</code>
-                    <div className="evidence-actions">
-                      <label className="inline-check">
-                        <input type="checkbox" checked={included} data-testid="include-evidence" aria-label={`Include in export: ${item.label}`}
-                          onChange={event => update({ excludedEvidenceIds: toggle(review.excludedEvidenceIds, item.id, event.target.checked), ...(event.target.checked || review.failureEvidenceId !== item.id ? {} : { failureEvidenceId: null }) })} />
-                        Include
-                      </label>
-                      <label className={`pill-radio ${signature ? 'on' : ''}`}>
-                        <input type="radio" name="signature" checked={signature} data-testid="signature" aria-label={`Failure signature: ${item.label}`}
-                          onChange={() => update({ failureEvidenceId: item.id, excludedEvidenceIds: review.excludedEvidenceIds.filter(id => id !== item.id) })} />
-                        <Icon name="zap" size={12} />Failure signature
-                      </label>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-            <label className="inline-check none"><input type="radio" name="signature" checked={review.failureEvidenceId === null} onChange={() => update({ failureEvidenceId: null })} data-testid="no-signature" />No failure signature (visual or behavioural bug)</label>
+            <p className="muted small">Untick items to leave them out of the export. You can mark one as the main error, and the Playwright draft will check that it occurs when it can. Exported files call this the failure signature.</p>
+            <div role="radiogroup" aria-label="Main error">
+              <ul className="evidence" data-testid="evidence">
+                {evidence.map(item => {
+                  const included = !excludedEvidence.has(item.id);
+                  const signature = review.failureEvidenceId === item.id;
+                  return (
+                    <li key={item.id} data-testid="evidence-item" className={`${included ? '' : 'excluded'} ${signature ? 'signature' : ''}`}>
+                      <div className="evidence-head">
+                        <span className={`kind ${item.kind}`}><Icon name={item.icon} size={14} /></span>
+                        <strong className="evidence-label">{item.label}</strong>
+                        {!included && <span className="badge">Not included</span>}
+                        <span className="step-time">+{formatElapsed(item.elapsedMs)}</span>
+                      </div>
+                      <code className="detail">{item.detail}</code>
+                      <div className="evidence-actions">
+                        <label className="inline-check">
+                          <input type="checkbox" checked={included} data-testid="include-evidence" aria-label={`Include in export: ${item.label}`}
+                            onChange={event => update({ excludedEvidenceIds: toggle(review.excludedEvidenceIds, item.id, event.target.checked), ...(event.target.checked || review.failureEvidenceId !== item.id ? {} : { failureEvidenceId: null }) })} />
+                          Include
+                        </label>
+                        <label className={`pill-radio ${signature ? 'on' : ''}`}>
+                          <input type="radio" name="signature" checked={signature} data-testid="signature" aria-label={`Main error: ${item.label}`}
+                            onChange={() => update({ failureEvidenceId: item.id, excludedEvidenceIds: review.excludedEvidenceIds.filter(id => id !== item.id) })} />
+                          <Icon name="zap" size={12} />Main error
+                        </label>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              <label className="inline-check none"><input type="radio" name="signature" checked={review.failureEvidenceId === null} onChange={() => update({ failureEvidenceId: null })} data-testid="no-signature" />No main error (visual or behavioural bug)</label>
+            </div>
           </>
         )}
       </Section>
@@ -311,6 +342,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
               <button className="primary sm" data-testid="copy-markdown" disabled={!bundle?.value} onClick={() => copy('markdown')}><Icon name="copy" />Copy report</button>
               <button className="sm" data-testid="export-markdown" aria-label="Download Markdown report" disabled={!bundle?.value} onClick={() => exportFile('markdown')}><Icon name="download" />Download</button>
             </div>
+            {errorAt('markdown')}
           </div>
 
           <div className="export-row">
@@ -330,6 +362,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
               <button className="sm" data-testid="copy-playwright" aria-describedby={describedBy} disabled={!bundle?.value} onClick={() => copy('playwright')}><Icon name="copy" />Copy draft</button>
               <button className="sm" data-testid="export-playwright" aria-label="Download Playwright draft" aria-describedby={describedBy} disabled={!bundle?.value} onClick={() => exportFile('playwright')}><Icon name="download" />Download</button>
             </div>
+            {errorAt('playwright')}
             {bundle?.value && (
               <details className="preview">
                 <summary>Preview Playwright draft</summary>
@@ -344,6 +377,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
             <div className="export-actions">
               <button className="sm" data-testid="export-json" aria-label="Download JSON recording" disabled={!bundle?.value} onClick={() => exportFile('json')}><Icon name="download" />Download</button>
             </div>
+            {errorAt('json')}
           </div>
 
           <div className="export-row">
@@ -353,9 +387,10 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
               {shot === 'excluded' && <button className="sm" data-testid="go-to-screenshot" onClick={goToScreenshot}>Go to screenshot</button>}
               <button className="sm" data-testid="export-screenshot" aria-label="Download screenshot" disabled={!bundle?.value?.screenshotName} onClick={() => exportFile('screenshot')}><Icon name="download" />Download</button>
             </div>
+            {errorAt('screenshot')}
           </div>
         </div>
-        {error && <Notice tone="error" role="alert" testId="error">{error}</Notice>}
+        {errorAt()}
       </Section>
 
       <section className="card quiet">

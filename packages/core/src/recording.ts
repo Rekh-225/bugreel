@@ -310,6 +310,17 @@ export function networkSignatureTarget(url: string): { origin: string; pathname:
   return { origin: parsed.origin, pathname: parsed.pathname };
 }
 
+/**
+ * Why a draft gets no assertion on a piece of evidence, worded as the note the recording carries, or null when it can
+ * assert on it. The side panel uses the same answer before it offers an item as the one to check for.
+ */
+export function assertionGap(item: ConsoleItem | NetworkItem): string | null {
+  if ((item.kind === 'console' || item.kind === 'exception') && !signatureText(item.message)) return 'The selected console evidence is too redacted to assert on. Add an assertion manually.';
+  if (item.kind === 'exception' && !exceptionTextReplayable(item.message)) return 'The selected exception text contains a ":" that Playwright\'s pageerror event does not preserve, so no assertion was generated. Add an assertion manually.';
+  if ((item.kind === 'http' || item.kind === 'transport') && !networkSignatureTarget(item.url)) return 'The selected network evidence has no usable http(s) URL to assert on (its path may contain redacted values, which are not executable). Add an assertion manually.';
+  return null;
+}
+
 /** The recorded action most likely to have triggered a piece of evidence: the last one that started before it. */
 export function triggerActionIndex(actions: { elapsedMs: number }[], elapsedMs: number) {
   let index = -1;
@@ -358,9 +369,8 @@ export function buildRecording(input: RecordingInput): BugReelRecording {
 
   let assertion: 'failure-signature' | 'none' = 'none';
   if (failureItem) {
-    if ((failureItem.kind === 'console' || failureItem.kind === 'exception') && !signatureText(failureItem.message)) notes.push('The selected console evidence is too redacted to assert on. Add an assertion manually.');
-    else if (failureItem.kind === 'exception' && !exceptionTextReplayable(failureItem.message)) notes.push('The selected exception text contains a ":" that Playwright\'s pageerror event does not preserve, so no assertion was generated. Add an assertion manually.');
-    else if ((failureItem.kind === 'http' || failureItem.kind === 'transport') && !networkSignatureTarget(failureItem.url)) notes.push('The selected network evidence has no usable http(s) URL to assert on (its path may contain redacted values, which are not executable). Add an assertion manually.');
+    const gap = assertionGap(failureItem);
+    if (gap) notes.push(gap);
     else assertion = 'failure-signature';
   } else notes.push('No failure evidence was selected, so the draft contains no assertion. Add one that checks the reported actual behaviour.');
   if (assertion === 'failure-signature' && failureItem?.kind === 'exception' && exceptionMatch(failureItem.message) !== 'exact') {

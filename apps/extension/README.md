@@ -56,7 +56,7 @@ After changing source, run `npm run ext:build` again and press the reload icon o
 4. Click **Start recording**. Chrome shows a banner "BugReel Recorder started debugging this browser"; a small "BugReel recording" pill appears in the page and the toolbar badge shows **REC**.
 5. Reproduce the bug in that tab. Use **Pause** for anything you do not want recorded (the export will show a gap) and **Screenshot** when the failure is visible.
 6. Click **Stop and review**. The review screen opens.
-7. Describe the **expected** and **actual** behaviour, untick steps or evidence that are not relevant, and optionally mark one console or network item as the **failure signature**. Check the screenshot and tick **Include screenshot in export** only if it is safe to share.
+7. Describe the **expected** and **actual** behaviour, untick steps or evidence that are not relevant, and optionally mark one console or network item as the **Main error** (exported files call it the failure signature). Check the screenshot and tick **Include screenshot in export** only if it is safe to share.
 8. Export the **Markdown report**, **JSON recording**, **Playwright draft**, and **Screenshot**. Files download to your normal downloads folder.
 9. Delete the session from the review screen or from **Session history** when you no longer need it.
 
@@ -99,7 +99,7 @@ Verified by the automated suite in `apps/extension/tests` against Chromium with 
 - Coordination state and IndexedDB never contain a synthetic secret placed in a URL's query, fragment, or SPA route, including the page where recording resumed after a pause.
 - Same-process iframe errors, exceptions, and requests are excluded while main-frame ones (including cross-origin destinations) are kept, across navigation and a worker restart.
 - Exported HTTP and transport drafts pass against the recorded origin and fail when only a decoy origin serves the same path, method, and status; a `console.assert` draft listens for `assert` messages and passes with the captured text. Uncaught-exception drafts for an `Error`, a `TypeError`, a custom-named error, and a thrown string pass on the failing page and fail on a page without the exception, on one that throws the same text with a different error type, and on one that throws the same type with a longer message.
-- Review helpers: a factual title suggestion from the selected failure signature, copying the report or draft to the clipboard, and on-screen confirmation of each download.
+- Review helpers: a factual title suggestion from the item marked **Main error**, copying the report or draft to the clipboard, and on-screen confirmation of each download.
 - The synthetic demo site (`npm run ext:demo`) records end to end with sensitive values omitted and frame errors excluded.
 
 ## Known limitations

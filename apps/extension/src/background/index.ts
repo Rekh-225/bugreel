@@ -19,11 +19,12 @@ const isTimestamp = (value: unknown): value is string => typeof value === 'strin
 /** Copies the known fields of a review sent by the panel, or returns null if any of them is malformed. */
 function parseReview(value: unknown): ReviewRecord | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { sessionId, title, expected, actual, notes, excludedActionIds, excludedEvidenceIds, failureEvidenceId, includeScreenshot, updatedAt } = value as Record<keyof ReviewRecord, unknown>;
+  const { sessionId, title, expected, actual, notes, excludedActionIds, excludedEvidenceIds, failureEvidenceId, includeScreenshot, mainErrorDismissed, updatedAt } = value as Record<keyof ReviewRecord, unknown>;
   if (!isId(sessionId) || !isText(title, 200) || !isText(expected, 5000) || !isText(actual, 5000) || !isText(notes, 5000)) return null;
   if (!isIdList(excludedActionIds, MAX_INTERACTIONS) || !isIdList(excludedEvidenceIds, MAX_CONSOLE + MAX_NETWORK)) return null;
   if (!(failureEvidenceId === null || isText(failureEvidenceId, 100)) || typeof includeScreenshot !== 'boolean' || !isTimestamp(updatedAt)) return null;
-  return { sessionId, title, expected, actual, notes, excludedActionIds, excludedEvidenceIds, failureEvidenceId, includeScreenshot, updatedAt };
+  if (mainErrorDismissed !== undefined && typeof mainErrorDismissed !== 'boolean') return null;
+  return { sessionId, title, expected, actual, notes, excludedActionIds, excludedEvidenceIds, failureEvidenceId, includeScreenshot, ...(mainErrorDismissed === undefined ? {} : { mainErrorDismissed }), updatedAt };
 }
 
 function handle(message: PanelRequest): Promise<unknown> {

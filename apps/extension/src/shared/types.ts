@@ -40,6 +40,8 @@ export type ReviewRecord = {
   excludedEvidenceIds: string[];
   failureEvidenceId: string | null;
   includeScreenshot: boolean;
+  /** "No" was pressed on the "Is this the main error?" prompt. Absent in records saved before the prompt existed. */
+  mainErrorDismissed?: boolean;
   updatedAt: string;
 };
 

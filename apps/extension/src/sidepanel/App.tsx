@@ -115,17 +115,18 @@ export function App() {
   const finishOnboarding = () => { void chrome.storage.local.set({ onboarded: true }); setOnboarded(true); setShowingPrivacy(false); };
 
   if (onboarded === undefined || active === undefined) return <main className="app" aria-busy="true" />;
-  const onboarding = !onboarded || showingPrivacy;
+  const privacy = <Onboarding onDone={finishOnboarding} revisiting={onboarded} />;
   return (
     <main className="app">
       <header className="top">
         <h1><img className="logo" src="icons/icon-48.png" alt="" width={22} height={22} />BugReel</h1>
         {onboarded && !showingPrivacy && <button className="ghost sm" onClick={() => setShowingPrivacy(true)}><Icon name="shield" />Privacy &amp; permissions</button>}
       </header>
-      {onboarding ? <Onboarding onDone={finishOnboarding} revisiting={onboarded} />
-        : active ? <RecordingView active={active} target={target} onStopped={id => setReviewing(id)} />
-          : reviewing ? <ReviewView sessionId={reviewing} onClose={() => { setReviewing(null); void refresh(); }} />
-            : <Home target={target} onOpen={setReviewing} />}
+      {!onboarded ? privacy
+        : active ? <RecordingView active={active} target={target} onStopped={id => setReviewing(id)} privacy={showingPrivacy ? privacy : null} onBack={() => setShowingPrivacy(false)} />
+          : showingPrivacy ? privacy
+            : reviewing ? <ReviewView sessionId={reviewing} onClose={() => { setReviewing(null); void refresh(); }} />
+              : <Home target={target} onOpen={setReviewing} />}
     </main>
   );
 }

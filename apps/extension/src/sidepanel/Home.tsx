@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { listSessions } from '../shared/db';
 import { MAX_SESSIONS } from '../shared/limits';
-import type { SessionRecord, TabDescription } from '../shared/types';
-import { formatDuration, formatRelative, request } from './data';
+import type { TabDescription } from '../shared/types';
+import { formatDuration, formatRelative, loadHistory, request, type HistoryEntry } from './data';
 import { ConfirmButton, Icon, Notice, Section, StatusBadge, plural } from './ui';
 
 const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url; } };
@@ -11,9 +10,9 @@ export function Home({ target, onOpen }: { target: TabDescription | null; onOpen
   const [recordValues, setRecordValues] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
-  const [sessions, setSessions] = useState<SessionRecord[] | null>(null);
+  const [sessions, setSessions] = useState<HistoryEntry[] | null>(null);
 
-  const load = useCallback(() => { listSessions().then(setSessions, cause => setError(cause instanceof Error ? cause.message : 'Could not load sessions.')); }, []);
+  const load = useCallback(() => { loadHistory().then(setSessions, cause => setError(cause instanceof Error ? cause.message : 'Could not load sessions.')); }, []);
   useEffect(load, [load]);
 
   async function start() {
@@ -47,7 +46,7 @@ export function Home({ target, onOpen }: { target: TabDescription | null; onOpen
           <input type="checkbox" role="switch" className="switch" checked={recordValues} onChange={event => setRecordValues(event.target.checked)} data-testid="record-values" />
           <span>
             <span className="switch-title">Record typed text for this session</span>
-            <small>Only fields not identified as sensitive. Passwords, emails, phone numbers, and payment fields are always omitted. Off by default.</small>
+            <small>Off by default. When on, text typed into ordinary fields is saved. Password fields are never recorded. The text in fields that look sensitive (email, phone, codes, payment, identifiers) is left out, based on how the page labels them. While this is off, values in page addresses are hidden too, except in addresses you open yourself.</small>
           </span>
         </label>
 
@@ -68,7 +67,7 @@ export function Home({ target, onOpen }: { target: TabDescription | null; onOpen
           </div>
         ) : (
           <ul className="history" data-testid="history">
-            {sessions.map(session => {
+            {sessions.map(({ session, steps }) => {
               const errors = session.counts.console + session.counts.network;
               return (
                 <li key={session.id} data-testid="history-item">
@@ -78,7 +77,7 @@ export function Home({ target, onOpen }: { target: TabDescription | null; onOpen
                       <span className="muted small">
                         {formatRelative(session.startedAt)}
                         {session.stoppedAt && ` · ${formatDuration(Date.parse(session.stoppedAt) - Date.parse(session.startedAt))}`}
-                        {` · ${plural(session.counts.interactions, 'step')} · ${plural(errors, 'error')}`}
+                        {` · ${plural(steps, 'step')} · ${plural(errors, 'error')}`}
                       </span>
                     </span>
                     <span className="history-cta"><span className="cta-text">Review</span><Icon name="chevron" size={14} /></span>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConsoleItem, NetworkItem } from '../../../../packages/core/src/index';
 import type { ReviewRecord } from '../shared/types';
 import { baseName, buildExport, copyText, download, formatDuration, formatElapsed, formatTime, loadSessionData, request, saveReview, type SessionData } from './data';
-import { ConfirmButton, Icon, Notice, Section, StatusBadge, actionIcon, plural, useObjectUrl, useToast, type IconName } from './ui';
+import { ConfirmButton, Icon, Notice, Section, StatusBadge, actionIcon, plural, useScreenshotUrl, useToast, type IconName } from './ui';
 
 type Evidence = (ConsoleItem | NetworkItem) & { label: string; detail: string; icon: IconName };
 
@@ -31,9 +31,11 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   const [data, setData] = useState<SessionData | null | undefined>(undefined);
   const [review, setReview] = useState<ReviewRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(true);
+  const [save, setSave] = useState<{ state: 'saved' | 'saving' } | { state: 'failed'; reason: string }>({ state: 'saved' });
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const screenshotUrl = useObjectUrl(data?.screenshot?.blob);
+  /** The latest edit until storage confirms it. */
+  const unsaved = useRef<ReviewRecord | null>(null);
+  const screenshotUrl = useScreenshotUrl(data?.screenshot);
   const toast = useToast();
 
   const reload = () => loadSessionData(sessionId).then(next => { setData(next ?? null); if (next) setReview(current => current ?? next.review); });
@@ -45,15 +47,34 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
     const timer = setInterval(() => { void reload(); }, 500);
     return () => clearInterval(timer);
   }, [settling]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => clearTimeout(saveTimer.current), []);
+
+  /** Saves the review and shows the outcome. Never rejects: export and Back continue from what is on screen. */
+  async function store(next: ReviewRecord) {
+    clearTimeout(saveTimer.current);
+    let reason: string | null = null;
+    try { if (!await saveReview(next)) reason = 'this session was deleted.'; } catch (cause) { reason = cause instanceof Error ? cause.message : 'the browser could not store it.'; }
+    if (unsaved.current && unsaved.current !== next) return; // a newer edit reports its own outcome
+    if (reason === null) unsaved.current = null;
+    setSave(reason === null ? { state: 'saved' } : { state: 'failed', reason });
+  }
+
+  // An edit still waiting for its timer is saved when the view goes away or the panel is hidden or closed.
+  useEffect(() => {
+    const flush = () => { if (unsaved.current) void store(unsaved.current); };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    return () => { document.removeEventListener('visibilitychange', onVisibility); window.removeEventListener('pagehide', flush); flush(); };
+  }, []);
 
   function update(patch: Partial<ReviewRecord>) {
     if (!review) return;
     const next = { ...review, ...patch };
     setReview(next);
-    setSaved(false);
+    setSave({ state: 'saving' });
+    unsaved.current = next;
     clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => { saveReview(next).then(() => setSaved(true), cause => setError(cause instanceof Error ? cause.message : 'Could not save.')); }, 300);
+    saveTimer.current = setTimeout(() => { void store(next); }, 300);
   }
 
   const current = useMemo(() => data && review ? { ...data, review } : null, [data, review]);
@@ -84,9 +105,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   let stepNumber = 0;
 
   async function flushReview() {
-    clearTimeout(saveTimer.current);
-    if (review) await saveReview(review);
-    setSaved(true);
+    if (review) await store(unsaved.current ?? review);
   }
 
   const FILES: Record<ExportKind, string> = { markdown: `${name}-report.md`, json: `${name}.recording.json`, playwright: `${name}.spec.ts`, screenshot: bundle?.value?.screenshotName ?? `${name}-screenshot.png` };
@@ -289,7 +308,9 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
       </section>
 
       <div className="review-bar" role="region" aria-label="Review status">
-        <span className={`save-state ${saved ? 'saved' : ''}`} aria-live="polite"><Icon name={saved ? 'check' : 'reload'} size={14} />{saved ? 'Saved locally.' : 'Saving…'}</span>
+        {save.state === 'failed'
+          ? <span className="save-state failed" role="alert"><Icon name="alert" size={14} /><span>Not saved: {save.reason}</span></span>
+          : <span className={`save-state ${save.state}`} aria-live="polite"><Icon name={save.state === 'saved' ? 'check' : 'reload'} size={14} />{save.state === 'saved' ? 'Saved locally.' : 'Saving…'}</span>}
         <button className="primary sm" onClick={() => document.getElementById('export')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })}><Icon name="download" />Export</button>
       </div>
       {toast.view}

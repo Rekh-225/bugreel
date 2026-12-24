@@ -2,8 +2,8 @@ import {
   buildRecording, generateMarkdown, generatePlaywright, normalizeCapture, validateRecording,
   type Action, type BugReelRecording, type ConsoleItem, type NetworkItem, type RecordedEvent, type UnsupportedStep,
 } from '../../../../packages/core/src/index';
-import { getEvents, getReview, getScreenshot, getSession, putReview } from '../shared/db';
-import type { ActiveSummary, PanelRequest, PanelResponse, ReviewRecord, ScreenshotRecord, SessionRecord } from '../shared/types';
+import { getEvents, getReview, getScreenshot, getSession, listSessions, putReview } from '../shared/db';
+import type { ActiveSummary, EventRecord, PanelRequest, PanelResponse, ReviewRecord, ScreenshotRecord, SessionRecord } from '../shared/types';
 
 export async function request<T>(message: PanelRequest): Promise<T> {
   const response = await chrome.runtime.sendMessage(message) as PanelResponse<T> | undefined;
@@ -34,10 +34,12 @@ export const defaultReview = (sessionId: string): ReviewRecord => ({
   sessionId, title: '', expected: '', actual: '', notes: '', excludedActionIds: [], excludedEvidenceIds: [], failureEvidenceId: null, includeScreenshot: false, updatedAt: new Date().toISOString(),
 });
 
+const interactionsOf = (records: EventRecord[]): RecordedEvent[] => records.flatMap(record => record.kind === 'interaction' ? [record.event] : []);
+
 export async function loadSessionData(sessionId: string): Promise<SessionData | undefined> {
   const [session, records, review, screenshot] = await Promise.all([getSession(sessionId), getEvents(sessionId), getReview(sessionId), getScreenshot(sessionId)]);
   if (!session) return undefined;
-  const events = records.flatMap(record => record.kind === 'interaction' ? [record.event] : []);
+  const events = interactionsOf(records);
   return {
     session, events, actions: normalizeCapture(events),
     console: records.flatMap(record => record.kind === 'console' ? [record.item] : []),
@@ -46,6 +48,26 @@ export async function loadSessionData(sessionId: string): Promise<SessionData | 
     review: review ?? defaultReview(sessionId),
     screenshot,
   };
+}
+
+export type HistoryEntry = { session: SessionRecord; steps: number };
+
+/** Step counts of stopped sessions. Their events no longer change, so each session is read once per open panel. */
+const stepCounts = new Map<string, number>();
+
+/** Sessions with the number of steps the review shows, which is lower than the number of stored interactions. */
+export async function loadHistory(): Promise<HistoryEntry[]> {
+  return Promise.all((await listSessions()).map(async session => {
+    const steps = stepCounts.get(session.id) ?? normalizeCapture(interactionsOf(await getEvents(session.id))).length;
+    if (session.stoppedAt) stepCounts.set(session.id, steps);
+    return { session, steps };
+  }));
+}
+
+/** Recording time so far without the pauses. It stands still while a pause is open. */
+export function recordedMs(session: SessionRecord, now: number) {
+  const total = now - Date.parse(session.startedAt);
+  return Math.max(0, session.gaps.reduce((ms, gap) => ms - ((gap.endElapsedMs ?? total) - gap.startElapsedMs), total));
 }
 
 export const saveReview = (review: ReviewRecord) => putReview({ ...review, updatedAt: new Date().toISOString() });

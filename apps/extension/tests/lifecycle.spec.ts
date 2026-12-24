@@ -242,7 +242,7 @@ test('a debounced review save that runs after its session was deleted recreates 
   const before = await readDb(other);
   expect(before.sessions.map(session => session.id)).not.toContain(sessionId);
   await panel.clock.runFor(1000);
-  await expect(panel.getByText('Saved locally.')).toBeVisible();   // the delayed save has completed
+  await expect(panel.getByText('Not saved: this session was deleted.')).toBeVisible();   // the delayed save has completed
 
   const after = await readDb(other);
   expect(after.sessions.filter(session => session.id === sessionId)).toEqual([]);

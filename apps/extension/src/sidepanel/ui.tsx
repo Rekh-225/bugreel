@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { SessionStatus } from '../shared/types';
+import type { ScreenshotRecord, SessionStatus } from '../shared/types';
 
 const STATUS_TEXT: Record<SessionStatus, string> = { recording: 'Recording', paused: 'Paused', completed: 'Completed', interrupted: 'Interrupted' };
 
@@ -83,15 +83,16 @@ export function Notice({ tone = 'info', children, testId, role }: { tone?: 'info
   return <div className={`notice ${tone}`} data-testid={testId} role={role}><Icon name={icon} className="notice-icon" /><div>{children}</div></div>;
 }
 
-/** Object URL for a stored screenshot blob, revoked when no longer shown. */
-export function useObjectUrl(blob: Blob | undefined) {
+/** Object URL for a stored screenshot, revoked when no longer shown. Every database read returns a new Blob object for
+ *  the same screenshot, so the URL is tied to the capture instead of the Blob. */
+export function useScreenshotUrl(shot: ScreenshotRecord | undefined) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!blob) { setUrl(null); return; }
-    const next = URL.createObjectURL(blob);
+    if (!shot) { setUrl(null); return; }
+    const next = URL.createObjectURL(shot.blob);
     setUrl(next);
     return () => URL.revokeObjectURL(next);
-  }, [blob]);
+  }, [shot?.sessionId, shot?.capturedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   return url;
 }
 

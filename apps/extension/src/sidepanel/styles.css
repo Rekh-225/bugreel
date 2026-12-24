@@ -73,8 +73,8 @@
 html { scroll-padding-bottom: 72px; }
 /* An outline, not a shadow: forced-colours mode keeps it. The offset separates it from the control's own fill. */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-/* A heading is focused only by script, after a view change. It shows where focus went, however it was caused. */
-h2:focus, [data-view-heading]:focus { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+/* A heading is focused only by script, after a view change. The outline shows when the keyboard caused it. */
+h2:focus-visible, [data-view-heading]:focus-visible { border-radius: 4px; }
 /* One meaning per colour: red is a captured error (plus recording and Stop), amber a warning about the draft or a gap,
    teal the primary action and selection. */
 /* Chrome gives extension pages a default stylesheet (body: Segoe UI/Tahoma at 75%); set the body font explicitly. */

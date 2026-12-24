@@ -177,20 +177,22 @@ test('focus moves to the heading of each new view, and nowhere when the panel op
   await panel.getByTestId('start').click();
   const status = panel.getByRole('heading', { level: 2, name: 'Recording', exact: true });
   await expect(status).toBeFocused();
-  await expect(status).toHaveCSS('outline-style', 'solid');
+  await expect(status).toHaveCSS('outline-style', 'none');   // a mouse press caused this change, so no outline is drawn
   await panel.getByRole('button', { name: 'Privacy & permissions' }).press('Enter');
   await expect(panel.getByRole('heading', { name: 'Turn a bug into a report and a test draft' })).toBeFocused();
   await panel.getByRole('button', { name: 'Back to recording' }).press('Enter');
   await expect(status).toBeFocused();
+  await expect(status).toHaveCSS('outline-style', 'solid');
   await site.getByTestId('checkout').click();
   await stopRecording(panel);
   const review = panel.getByRole('heading', { name: /Review recording/ });
   await expect(review).toBeFocused();
-  await expect(review).toHaveCSS('outline-style', 'solid');
+  await expect(review).toHaveCSS('outline-style', 'none');
   await panel.getByTestId('back').press('Enter');
   await expect(home).toBeFocused();
   await panel.getByTestId('open-session').press('Enter');
   await expect(review).toBeFocused();
+  await expect(review).toHaveCSS('outline-style', 'solid');
   await panel.getByRole('button', { name: 'Privacy & permissions' }).press('Enter');
   await panel.getByTestId('onboarding-done').press('Enter');
   await expect(review).toBeFocused();

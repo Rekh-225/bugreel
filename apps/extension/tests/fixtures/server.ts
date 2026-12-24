@@ -187,6 +187,15 @@ document.getElementById('find').addEventListener('input', event => {
 document.getElementById('open').addEventListener('click', async () => { await fetch(location.pathname === '/live-search' ? '/api/ok' : '/api/fail'); document.getElementById('result').textContent = 'opened'; });
 `);
 
+// Navigations that take 4 s: a GET form whose answer is slow, and a page that only leaves 4 s after the click.
+const slowPage = page('Slow', `
+<h1>Slow</h1>
+<form action="/slow-results"><label>Patient <input name="q"></label><button>Search</button></form>
+<button id="noop">Do nothing</button>
+<button id="later">Leave later</button>`, `
+document.getElementById('later').addEventListener('click', () => setTimeout(() => { location.href = '/second.html'; }, 4000));
+`);
+
 export type FixtureServer = { origin: string; otherOrigin: string; url: (path: string) => string; close: () => Promise<void> };
 
 export async function startFixtureServer(): Promise<FixtureServer> {
@@ -202,6 +211,8 @@ export async function startFixtureServer(): Promise<FixtureServer> {
     if (url.pathname === '/fields.html') return html(fieldsPage);
     if (url.pathname === '/address.html') return html(addressPage);
     if (url.pathname === '/results') return html(resultsPage);
+    if (url.pathname === '/slow.html') return html(slowPage);
+    if (url.pathname === '/slow-results') { setTimeout(() => html(resultsPage), 4000); return; }
     if (url.pathname === '/decoy.html') return html(decoyPage(`http://localhost:${port}`));
     if (url.pathname === '/exceptions.html') return html(exceptionsPage);
     if (url.pathname.startsWith('/live-search')) return html(liveSearchPage);

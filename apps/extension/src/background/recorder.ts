@@ -12,6 +12,8 @@ import { consoleItem, exceptionItem, httpItem, interactionEvent, normalizeMethod
 
 let cache: ActiveRecording | null | undefined;
 const pendingRequests = new Map<string, PendingRequest>();
+/** When the tab's latest document request was sent. A slow page commits its navigation long after the click behind it. */
+let navigationStart: { loaderId: string; at: number } | undefined;
 
 async function loadActive() {
   if (cache === undefined) cache = ((await chrome.storage.session.get('active')).active as ActiveRecording | undefined) ?? null;
@@ -408,7 +410,7 @@ function openedByUser(active: ActiveRecording, url: string, digest: string, hist
   return revisit ? active.openedUrlDigests.includes(digest) : TYPED.includes(entry.transitionType);
 }
 
-async function onNavigation(active: ActiveRecording, url: string, sameDocument: boolean, now: number) {
+async function onNavigation(active: ActiveRecording, url: string, sameDocument: boolean, now: number, startedAt = now) {
   if (active.status === 'stopping') return;
   if (originOf(url) !== active.origin) {
     // Nothing is captured while paused, including where the tab went; the reason alone ends the recording.
@@ -431,7 +433,7 @@ async function onNavigation(active: ActiveRecording, url: string, sameDocument: 
   const typed = !!transition && TYPED.includes(transition);
   await storeInteraction(active, {
     id: crypto.randomUUID(), sequence: 0, type: 'navigation', ...clockFor(active, now), url: sanitized,
-    causedByAction: !reload && !typed && now - active.lastInteractionAt < ACTION_NAVIGATION_WINDOW_MS,
+    causedByAction: !reload && !typed && startedAt - active.lastInteractionAt < ACTION_NAVIGATION_WINDOW_MS,
     ...(reload ? { reload: true } : {}), ...(sameDocument ? { sameDocument: true } : {}),
   });
 }
@@ -464,7 +466,8 @@ async function onCdpEvent(source: chrome.debugger.Debuggee, method: string, para
       if (!frame || frame.parentId) return;
       active.mainFrameId = frame.id;
       const url = frame.unreachableUrl && originOf(frame.unreachableUrl) === active.origin ? frame.unreachableUrl : `${frame.url}${frame.urlFragment ?? ''}`;
-      return onNavigation(active, url, false, now);
+      // Without a matching request (a page restored from memory, a restarted worker) the commit time has to do.
+      return onNavigation(active, url, false, now, navigationStart?.loaderId === frame.loaderId ? navigationStart?.at : now);
     }
     case 'Page.navigatedWithinDocument':
       if (params.frameId === active.mainFrameId) return onNavigation(active, params.url, true, now);
@@ -487,6 +490,8 @@ async function onCdpEvent(source: chrome.debugger.Debuggee, method: string, para
       return;
     }
     case 'Network.requestWillBeSent': {
+      // Chrome gives a document request the ID of the loader that commits it. Redirects repeat the ID: keep the first.
+      if (params.type === 'Document' && params.requestId === params.loaderId && inMainFrame(active, params.frameId) && navigationStart?.loaderId !== params.loaderId) navigationStart = { loaderId: params.loaderId, at: now };
       if (!capturing(active) || typeof params.requestId !== 'string' || typeof params.request?.url !== 'string' || !/^https?:/.test(params.request.url)) return;
       // Scope is the initiating frame, not the destination: main-frame requests to other origins are kept,
       // requests from embedded frames or without a frame id are not.

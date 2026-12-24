@@ -18,10 +18,13 @@ test('Playwright draft: unverified label, escaped steps, placeholders, and an HT
   expect(source).toContain('page.getByRole("textbox", { name: "Coupon code", exact: true }).fill("SAVE20")');
   expect(source).toContain('page.getByLabel("Password", { exact: true }).fill(requiredValue("BUGREEL_VALUE_1"))');
   expect(source).toContain('function requiredValue(name: string): string');
-  expect(source).toContain('response.request().method() === "POST" && url.origin === "https://shop.example" && url.pathname === "/api/checkout" && response.status() === 500');
+  expect(source).toContain('if (response.request().method() === "POST" && url.origin === "https://shop.example" && url.pathname === "/api/checkout") responseStatuses.push(response.status());');
+  expect(source).toContain('expect.poll(() => responseStatuses, { message: "Expected POST https://shop.example/api/checkout to return HTTP 500, as recorded", timeout: FAILURE_TIMEOUT }).toContain(500);');
+  expect(source.match(/const FAILURE_TIMEOUT = 10_000;/g)).toHaveLength(1);
+  expect(source.indexOf('const FAILURE_TIMEOUT')).toBeLessThan(source.indexOf('test('));
   // Observation starts right before the triggering step (the click at 3.9 s), not at the top of the test.
-  expect(source.indexOf('const failureResponse')).toBeGreaterThan(source.indexOf('3. Enter [password omitted] in Password'));
-  expect(source.indexOf('const failureResponse')).toBeLessThan(source.indexOf('4. Click Checkout'));
+  expect(source.indexOf('const responseStatuses')).toBeGreaterThan(source.indexOf('3. Enter [password omitted] in Password'));
+  expect(source.indexOf('const responseStatuses')).toBeLessThan(source.indexOf('4. Click Checkout'));
   expect(source).toContain('test.use({ viewport: { width: 1280, height: 800 } });');
   expect(source).not.toContain('eval(');
 });
@@ -32,6 +35,7 @@ test('Playwright draft: no selected evidence produces an action-only draft with 
   expect(source).toContain('// TODO: no assertion was generated.');
   expect(source).toContain('// Actual behaviour reported: Total shows NaN after applying the coupon');
   expect(source).not.toContain('expect(');
+  expect(source).not.toContain('FAILURE_TIMEOUT');
 });
 
 test('Playwright draft: console and transport signatures, gaps, and unsupported steps', () => {
@@ -44,6 +48,7 @@ test('Playwright draft: console and transport signatures, gaps, and unsupported 
   expect(syntaxErrors(transport)).toEqual([]);
   expect(transport).toContain("page.on('requestfailed'");
   expect(transport).toContain('request.method === "GET" && url.origin === "https://shop.example" && url.pathname === "/api/stock"');
+  expect(transport).toContain('to fail, as recorded", timeout: FAILURE_TIMEOUT }).toBe(true);');
   expect(transport).toContain('test.fixme(true, "BugReel: this recording has gaps.');
   expect(transport.indexOf('RECORDING GAP 1')).toBeLessThan(transport.indexOf('UNSUPPORTED STEP'));
   expect(transport.indexOf('UNSUPPORTED STEP')).toBeLessThan(transport.indexOf('Click Checkout'));
@@ -51,6 +56,7 @@ test('Playwright draft: console and transport signatures, gaps, and unsupported 
   const consoleDraft = generatePlaywright(buildRecording({ ...input, gaps: [], review: { ...input.review, failureEvidenceId: 'con-1' } }));
   expect(consoleDraft).toContain("if (message.type() === \"error\") consoleMessages.push(message.text());");
   expect(consoleDraft).toContain('consoleMessages.some(text => text.includes("Checkout failed: ORDER_SUBMISSION_FAILED for"))');
+  expect(consoleDraft).toContain('message: "Expected the recorded console.error message", timeout: FAILURE_TIMEOUT }).toBe(true);');
 });
 
 test('console.assert evidence generates an assert listener; recordings without consoleType keep the error listener', () => {
@@ -72,20 +78,21 @@ test('network signatures whose origin or path was redacted produce no assertion 
   expect(recording.playwright.assertion).toBe('none');
   expect(recording.playwright.notes.join(' ')).toContain('redacted values, which are not executable');
   const source = generatePlaywright(recording);
-  expect(source).not.toContain('waitForResponse');
+  expect(source).not.toContain("page.on('response'");
   expect(source).toContain('// TODO: no assertion was generated.');
 });
 
-test('an unrelated origin serving the same path, method, and status is rejected by the generated predicate', () => {
+test('an unrelated origin serving the same path, method, and status is not observed by the generated listener', () => {
   const source = generatePlaywright(buildRecording(sampleInput()));
-  const predicate = source.match(/page\.waitForResponse\((response => \{[^\n]*\})\)\.catch/)![1];
-  const matches = new Function('response', `return (${predicate})(response);`) as (response: unknown) => boolean;
+  const listener = source.match(/page\.on\('response', (response => \{[^\n]*\})\);/)![1];
+  const observed = new Function('response', `const responseStatuses = []; (${listener})(response); return responseStatuses;`) as (response: unknown) => number[];
   const fake = (url: string, method = 'POST', status = 500) => ({ url: () => url, status: () => status, request: () => ({ method: () => method }) });
-  expect(matches(fake('https://shop.example/api/checkout?x=1'))).toBe(true);
-  expect(matches(fake('https://evil.example/api/checkout'))).toBe(false);
-  expect(matches(fake('https://shop.example.evil.example/api/checkout'))).toBe(false);
-  expect(matches(fake('https://shop.example/api/checkout', 'GET'))).toBe(false);
-  expect(matches(fake('https://shop.example/api/checkout', 'POST', 200))).toBe(false);
+  expect(observed(fake('https://shop.example/api/checkout?x=1'))).toEqual([500]);
+  expect(observed(fake('https://evil.example/api/checkout'))).toEqual([]);
+  expect(observed(fake('https://shop.example.evil.example/api/checkout'))).toEqual([]);
+  expect(observed(fake('https://shop.example/api/checkout', 'GET'))).toEqual([]);
+  // Another status from the recorded endpoint is kept, so a failed check can show it.
+  expect(observed(fake('https://shop.example/api/checkout', 'POST', 200))).toEqual([200]);
 });
 
 // Pairs observed in Chromium 153 (Playwright 1.63): Chrome's Runtime.exceptionThrown header, which the extension
@@ -109,6 +116,7 @@ function exceptionDraft(message: string) {
 /** Runs the draft's own pageerror listener and check against simulated Playwright errors. */
 function exceptionCheck(source: string) {
   const push = source.match(/page\.on\('pageerror', (error => [^\n]*)\);/)![1].replace('pageErrors.push(', '(');
+  expect(source).toContain("'Expected the recorded uncaught exception', timeout: FAILURE_TIMEOUT }");
   const check = source.match(/expect\.poll\(\(\) => (pageErrors\.some\([^\n]*?\)\)), \{ message: 'Expected the recorded uncaught exception'/)![1];
   return new Function('errors', `const pageErrors = errors.map(${push}); return ${check};`) as (errors: { name: string; message: string }[]) => boolean;
 }

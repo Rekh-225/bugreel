@@ -117,7 +117,7 @@ test('the draft of a GET-form session with hidden addresses still runs and finds
   await panel.getByTestId('evidence-item').filter({ hasText: 'HTTP 500' }).getByTestId('signature').check();
   const draft = (await downloadText(panel, 'export-playwright')).text;
   expect(draft).not.toMatch(LEAK);
-  expect(draft).toContain('waitForResponse');
+  expect(draft).toContain("page.on('response'");
   const { exit, output } = await runDraft(testInfo.outputPath('draft'), draft, { BUGREEL_VALUE_1: 'someone else' });
   expect(exit, output).toBe(0);
 });

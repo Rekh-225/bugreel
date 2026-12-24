@@ -74,16 +74,18 @@ export function generatePlaywright(recording: BugReelRecording): string {
     if (failure.kind === 'http') {
       setup.push(
         comment(`Recorded failure: ${where} returned HTTP ${failure.status}. Only this origin, path, method, and status match.`, I4),
-        `${I4}const failureResponse = page.waitForResponse(response => { const url = new URL(response.url()); return response.request().method() === ${literal(failure.method)} && ${matchUrl('url')} && response.status() === ${failure.status}; }).catch(() => null);`,
+        `${I4}const responseStatuses: number[] = [];`,
+        `${I4}page.on('response', response => { const url = new URL(response.url()); if (response.request().method() === ${literal(failure.method)} && ${matchUrl('url')}) responseStatuses.push(response.status()); });`,
       );
-      checks.push(`${I4}const response = await failureResponse;`, `${I4}expect(response, ${literal(`Expected ${where} to return HTTP ${failure.status}, as recorded`)}).not.toBeNull();`);
+      // Polling the list (not a boolean) makes a failed check print the statuses that were observed instead.
+      checks.push(`${I4}await expect.poll(() => responseStatuses, { message: ${literal(`Expected ${where} to return HTTP ${failure.status}, as recorded`)}, timeout: FAILURE_TIMEOUT }).toContain(${failure.status});`);
     } else {
       setup.push(
         comment(`Recorded failure: ${where} failed (${plain(failure.error || 'network error', 120)}). Only this origin, path, and method match.`, I4),
         `${I4}const failedRequests: { method: string; url: string }[] = [];`,
         `${I4}page.on('requestfailed', request => failedRequests.push({ method: request.method(), url: request.url() }));`,
       );
-      checks.push(`${I4}await expect.poll(() => failedRequests.some(request => { const url = new URL(request.url); return request.method === ${literal(failure.method)} && ${matchUrl('url')}; }), { message: ${literal(`Expected ${where} to fail, as recorded`)} }).toBe(true);`);
+      checks.push(`${I4}await expect.poll(() => failedRequests.some(request => { const url = new URL(request.url); return request.method === ${literal(failure.method)} && ${matchUrl('url')}; }), { message: ${literal(`Expected ${where} to fail, as recorded`)}, timeout: FAILURE_TIMEOUT }).toBe(true);`);
     }
   } else if (failure && (failure.kind === 'console' || failure.kind === 'exception')) {
     const text = signatureText(failure.message)!;
@@ -91,7 +93,7 @@ export function generatePlaywright(recording: BugReelRecording): string {
       // Recordings from earlier versions have no consoleType; they only ever recorded console.error.
       const type = failure.consoleType ?? 'error';
       setup.push(comment(`Recorded failure: a console.${type} message containing the text below.`, I4), `${I4}const consoleMessages: string[] = [];`, `${I4}page.on('console', message => { if (message.type() === ${literal(type)}) consoleMessages.push(message.text()); });`);
-      checks.push(`${I4}await expect.poll(() => consoleMessages.some(text => text.includes(${literal(text)})), { message: ${literal(`Expected the recorded console.${type} message`)} }).toBe(true);`);
+      checks.push(`${I4}await expect.poll(() => consoleMessages.some(text => text.includes(${literal(text)})), { message: ${literal(`Expected the recorded console.${type} message`)}, timeout: FAILURE_TIMEOUT }).toBe(true);`);
     } else {
       // The recorded text is V8's exception header ("TypeError: message", or the bare value for non-Error throws).
       // Playwright splits that header into error.name and error.message, so the draft rebuilds it the same way. A
@@ -104,7 +106,7 @@ export function generatePlaywright(recording: BugReelRecording): string {
         `${I4}const pageErrors: string[] = [];`,
         `${I4}page.on('pageerror', error => pageErrors.push(error.name ? error.name + ': ' + error.message : error.message));`,
       );
-      checks.push(`${I4}await expect.poll(() => pageErrors.some(text => ${predicate}), { message: 'Expected the recorded uncaught exception' }).toBe(true);`);
+      checks.push(`${I4}await expect.poll(() => pageErrors.some(text => ${predicate}), { message: 'Expected the recorded uncaught exception', timeout: FAILURE_TIMEOUT }).toBe(true);`);
     }
   }
 
@@ -150,6 +152,7 @@ export function generatePlaywright(recording: BugReelRecording): string {
     ...header,
     '',
     "import { test, expect } from '@playwright/test';",
+    ...(checks.length ? ['', '// Milliseconds the failure check waits. Raise it for slow endpoints, but keep it below the test timeout.', 'const FAILURE_TIMEOUT = 10_000;'] : []),
     ...helper,
     '',
     ...(viewport ? [`test.use({ viewport: { width: ${viewport.width}, height: ${viewport.height} } });`, ''] : []),

@@ -5,6 +5,17 @@ import { downloadText, runDraft, skipOnboarding, startRecording, stopRecording }
 // fail with the same path, method, and status before any step, and (with ?only=decoy) instead of the real site.
 // BugReel never runs drafts; these tests run them with the Playwright CLI only to prove the generator's semantics.
 
+/** The bug is gone: the draft must fail on its own check after FAILURE_TIMEOUT, not run out its 30 s test clock. */
+function expectFailedCheck({ exit, output, result }: Awaited<ReturnType<typeof runDraft>>) {
+  expect(exit, output).toBe(1);
+  expect(result!.status, output).toBe('failed');
+  const failed = result!.steps.filter(step => step.error);
+  expect(failed.map(step => step.title)).toEqual(['Check the recorded failure signature (passes while the bug is present)']);
+  // At least 10 s: the draft's own timeout applies, not Playwright's 5 s default.
+  expect(failed[0].duration).toBeGreaterThan(9_500);
+  expect(result!.duration).toBeLessThan(20_000);
+}
+
 test('HTTP signature: only the recorded origin satisfies the draft, and a decoy origin alone makes it fail', async ({ panel, site, server }, testInfo) => {
   test.setTimeout(150_000);
   await site.goto(server.url('/decoy.html'));
@@ -17,8 +28,8 @@ test('HTTP signature: only the recorded origin satisfies the draft, and a decoy 
   await stopRecording(panel);
   await panel.getByTestId('evidence-item').filter({ hasText: server.url('/api/fail') }).getByTestId('signature').check();
   const draft = (await downloadText(panel, 'export-playwright')).text;
-  expect(draft).toContain(`url.origin === "${server.origin}" && url.pathname === "/api/fail" && response.status() === 500`);
-  expect(draft.indexOf('const failureResponse')).toBeGreaterThan(draft.indexOf('1. Open /decoy.html'));
+  expect(draft).toContain(`url.origin === "${server.origin}" && url.pathname === "/api/fail") responseStatuses.push(response.status());`);
+  expect(draft.indexOf('const responseStatuses')).toBeGreaterThan(draft.indexOf('1. Open /decoy.html'));
 
   const real = await runDraft(testInfo.outputPath('real'), draft);
   expect(real.exit, real.output).toBe(0);
@@ -28,6 +39,32 @@ test('HTTP signature: only the recorded origin satisfies the draft, and a decoy 
   const decoy = await runDraft(testInfo.outputPath('decoy'), decoyOnly);
   expect(decoy.exit).not.toBe(0);
   expect(decoy.output).toContain(`Expected POST ${server.origin}/api/fail to return HTTP 500, as recorded`);
+});
+
+test('HTTP signature: the draft passes while the endpoint fails and names the observed statuses once it returns 200 or is not called', async ({ panel, site, server }, testInfo) => {
+  test.setTimeout(150_000);
+  await site.goto(server.url('/decoy.html'));
+  await skipOnboarding(panel);
+  await startRecording(panel);
+  const sessionId = (await activeState(panel))!.sessionId;
+  await site.getByRole('button', { name: 'Checkout' }).click();
+  await waitForEvents(panel, sessionId, list => list.some(event => event.kind === 'network' && event.item.url === server.url('/api/fail')));
+  await stopRecording(panel);
+  await panel.getByTestId('evidence-item').filter({ hasText: server.url('/api/fail') }).getByTestId('signature').check();
+  const draft = (await downloadText(panel, 'export-playwright')).text;
+
+  const present = await runDraft(testInfo.outputPath('present'), draft);
+  expect(present.exit, present.output).toBe(0);
+  expect(present.result!.status).toBe('passed');
+  for (const { only, received } of [{ only: 'fixed', received: '[200]' }, { only: 'nothing', received: '[]' }]) {
+    const variant = draft.replace(`page.goto("${server.url('/decoy.html')}")`, `page.goto("${server.url(`/decoy.html?only=${only}`)}")`);
+    expect(variant).not.toBe(draft);
+    const run = await runDraft(testInfo.outputPath(only), variant);
+    expectFailedCheck(run);
+    expect(run.output).toContain(`Expected POST ${server.origin}/api/fail to return HTTP 500, as recorded`);
+    expect(run.output).toContain('Expected value: 500');
+    expect(run.output).toContain(`Received array: ${received}`);
+  }
 });
 
 test('transport signature: only the recorded origin satisfies the draft, and a decoy origin alone makes it fail', async ({ panel, site, server }, testInfo) => {
@@ -88,6 +125,7 @@ test('uncaught exceptions (Error, TypeError, custom error, thrown string): each 
       const run = await runDraft(testInfo.outputPath(`${mode}-${index}`), variant);
       expect(run.exit, `${kind.button} on ${mode}: ${run.output}`).not.toBe(0);
       expect(run.output).toContain('Expected the recorded uncaught exception');
+      if (mode === 'healthy') expectFailedCheck(run);
     }
   }
 });

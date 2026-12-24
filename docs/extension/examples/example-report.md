@@ -4,13 +4,13 @@
 
 | Field | Value |
 | --- | --- |
-| Recorded | 2026-09-28T17:35:00.991Z (3 s) |
+| Recorded | 2026-12-24T08:33:10.959Z (2 s) |
 | Recording status | Completed |
 | Start URL | `http://127.0.0.1:4173/app.html` |
 | Viewport | 1200 × 900 |
 | Browser | Chromium 153 |
 | Typed values | Not recorded; placeholders are used |
-| Recording ID | `0bb0080b-81df-43ae-9c48-1c40dbf9393c` |
+| Recording ID | `1c79422a-a11e-4109-8b40-c8f4e564fc60` |
 
 ## Expected behaviour
 
@@ -35,11 +35,11 @@ An error banner appears and POST /api/fail returns 500.
 
 | | Method | URL | Result | Time |
 | --- | --- | --- | --- | --- |
-| **Failure signature** | POST | `http://127.0.0.1:4173/api/fail` | HTTP 500 Internal Server Error | +2 s |
+| **Failure signature** | POST | `http://127.0.0.1:4173/api/fail` | HTTP 500 Internal Server Error | +1 s |
 
 ### Console errors and exceptions
 
-- Console error (console.error) at +2 s in `http://127.0.0.1:4173/app.html:29`
+- Console error (console.error) at +1 s in `http://127.0.0.1:4173/app.html:29`
 
   ```text
   Checkout failed: ORDER_SUBMISSION_FAILED for user [REDACTED:email]
@@ -48,7 +48,7 @@ An error banner appears and POST /api/fail returns 500.
 
 ## Screenshot
 
-`bugreel-20260928-1735-0bb0080b-screenshot.png` (1200 × 900, captured 2026-09-28T17:35:04.227Z). Screenshot pixels are not redacted.
+`bugreel-20261224-0833-1c79422a-screenshot.png` (1200 × 900, captured 2026-12-24T08:33:13.154Z). Screenshot pixels are not redacted.
 
 ## Required configuration
 

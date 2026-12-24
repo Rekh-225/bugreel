@@ -115,18 +115,19 @@ document.getElementById('find').addEventListener('click', async () => {
 const resultsPage = page('Results', '<h1>Results</h1><button id="export">Export</button><p id="result"></p>', "document.getElementById('export').addEventListener('click', async () => { await fetch('/api/fail' + location.search, { method: 'POST' }); document.getElementById('result').textContent = 'Export failed'; });");
 
 // A page where an unrelated origin fails with the same path, method, and status as the recorded site, both on
-// load (a decoy that fires before any step) and, with ?only=decoy, instead of the recorded site.
+// load (a decoy that fires before any step) and, with ?only=decoy, instead of the recorded site. With ?only=fixed the
+// recorded endpoint returns 200, and with ?only=nothing Checkout sends no request.
 const decoyPage = (crossOrigin: string) => page('Decoy', `
 <h1>Decoy</h1>
 <button id="checkout">Checkout</button>
 <button id="reset">Break connection</button>
 <p id="result" role="status"></p>`, `
-const decoyOnly = new URLSearchParams(location.search).get('only') === 'decoy';
-const target = decoyOnly ? '${crossOrigin}' : '';
+const only = new URLSearchParams(location.search).get('only');
+const target = only === 'decoy' ? '${crossOrigin}' : '';
 fetch('${crossOrigin}/api/fail', { method: 'POST', mode: 'no-cors' }).catch(() => {});
 fetch('${crossOrigin}/api/reset', { mode: 'no-cors' }).catch(() => {});
 document.getElementById('checkout').addEventListener('click', async () => {
-  await fetch(target + '/api/fail', { method: 'POST', mode: 'no-cors' }).catch(() => {});
+  if (only !== 'nothing') await fetch(target + '/api/fail' + (only === 'fixed' ? '?fixed=1' : ''), { method: 'POST', mode: 'no-cors' }).catch(() => {});
   document.getElementById('result').textContent = 'checkout done';
 });
 document.getElementById('reset').addEventListener('click', async () => {
@@ -179,7 +180,7 @@ document.getElementById('frame-throw').addEventListener('click', () => { setTime
 document.getElementById('frame-fetch').addEventListener('click', () => fetch('/api/missing?from=frame'));`));
     if (url.pathname === '/redirect') { response.writeHead(302, { location: '/second.html' }); return response.end(); }
     if (url.pathname === '/api/ok') return json(200, { ok: true });
-    if (url.pathname === '/api/fail') return json(500, { code: 'ORDER_SUBMISSION_FAILED' });
+    if (url.pathname === '/api/fail') return url.searchParams.has('fixed') ? json(200, { ok: true }) : json(500, { code: 'ORDER_SUBMISSION_FAILED' });
     if (url.pathname === '/api/missing') return json(404, { error: 'not found' });
     if (url.pathname === '/api/reset') { request.socket.destroy(); return; }
     json(404, { error: 'not found' });

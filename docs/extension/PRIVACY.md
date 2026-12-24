@@ -47,7 +47,13 @@ The data is used only to show you the review screen and to generate the files yo
 
 ## 6. Prominent disclosure and consent
 
-Before the first recording, the extension shows an in-product notice describing the debugger permission and the data handling above and requires you to press **I understand, continue**. Each recording starts only when you press **Start recording**; typed-text recording is a per-session opt-in; screenshots require an explicit click and a second explicit opt-in to be exported.
+Before the first recording, the extension shows an in-product notice about the debugger permission and the data handling above, and requires you to press **I understand, continue**, which is below the text.
+
+Visible without opening anything: the two warnings Chrome shows for the permission, that they come from the `debugger` permission and what it is used for; that the extension attaches only to the tab you choose, from **Start recording** until you stop, and that **Cancel** on Chrome's banner ends the recording; what is recorded and that it is used only for your review and the files you export; that it stays in this browser profile, with no network requests, account, or telemetry; that typed text is off unless you turn it on and password fields are never recorded; and that redaction is best-effort and screenshots are not redacted.
+
+The same screen has one section, **More about the permission and your data**, with the further detail: that the permission cannot be optional, when recording stops, the on-page recording label, the main-frame limit, which fields are never read, rich-text editors and addresses while typed text is off, what is not collected, the metadata that is saved, what redaction matches, screenshots, and deletion. It is closed on the first run and open when the notice is opened again from **Privacy & permissions**.
+
+Each recording starts only when you press **Start recording**; typed-text recording is a per-session opt-in; screenshots require an explicit click and a second explicit opt-in to be exported.
 
 ## 7. Permissions
 

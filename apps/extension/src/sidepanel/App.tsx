@@ -4,7 +4,7 @@ import { readActive, request } from './data';
 import { Home } from './Home';
 import { RecordingView } from './RecordingView';
 import { ReviewView } from './ReviewView';
-import { Icon, type IconName } from './ui';
+import { Icon } from './ui';
 
 const pinnedTab = (() => {
   const value = new URLSearchParams(location.search).get('tab');
@@ -47,51 +47,57 @@ function useActive() {
   return active;
 }
 
-const FLOW: { icon: IconName; title: string; text: string }[] = [
-  { icon: 'record', title: 'Record', text: 'Reproduce the bug in one tab.' },
-  { icon: 'list', title: 'Review', text: 'Check steps and evidence.' },
-  { icon: 'download', title: 'Export', text: 'Report, JSON, and test draft.' },
-];
-
+/** The first-run notice. What the reader has to know before agreeing is in view; mechanics wait in one `details`, which
+ *  is open when the screen is read again later. */
 function Onboarding({ onDone, revisiting }: { onDone: () => void; revisiting: boolean }) {
   return (
     <div className="onboarding stack" data-testid="onboarding">
       <section className="hero">
-        <img className="hero-logo" src="icons/icon-128.png" alt="" width={48} height={48} />
         <h2 className="hero-title">Turn a bug into a report and a test draft</h2>
         <p className="muted">BugReel records one tab while you reproduce a bug, then helps you export a report, a JSON recording, and an editable Playwright draft.</p>
-        <ol className="flow" aria-label="How it works">
-          {FLOW.map((item, index) => (
-            <li key={item.title}><span className="flow-icon"><Icon name={item.icon} size={18} /></span><strong>{index + 1}. {item.title}</strong><span>{item.text}</span></li>
-          ))}
-        </ol>
       </section>
 
       <section className="card" aria-labelledby="warning-heading">
-        <header className="card-head"><h2 id="warning-heading"><Icon name="shield" />Why Chrome showed a strong warning</h2></header>
+        <header className="card-head"><h2 id="warning-heading"><Icon name="shield" />Why Chrome warned you</h2></header>
         <p>
-          When you installed BugReel, Chrome warned that it can <strong>“Read and change all your data on all websites”</strong> and
-          <strong> “Access the page debugger backend”</strong>. Both warnings come from the <code>debugger</code> permission, which
-          BugReel needs to capture console errors, failed requests, and screenshots. It cannot be made optional.
+          Chrome says BugReel can <strong>“Read and change all your data on all websites”</strong> and <strong>“Access the page debugger backend”</strong>.
+          That is the <code>debugger</code> permission, used to capture errors and screenshots.
         </p>
         <ul className="ticks">
-          <li>BugReel attaches only to the tab you choose, only after you press <strong>Start recording</strong>, and detaches when you stop.</li>
-          <li>While attached, Chrome shows a “BugReel started debugging this browser” banner. Pressing <strong>Cancel</strong> there ends the recording.</li>
-          <li>Capture stops automatically if the tab navigates to a different site.</li>
+          <li>BugReel attaches only to the tab you choose, from <strong>Start recording</strong> until you stop.</li>
+          <li>Chrome shows a “started debugging this browser” banner meanwhile. Pressing <strong>Cancel</strong> there ends the recording.</li>
         </ul>
       </section>
 
       <section className="card" aria-labelledby="data-heading">
-        <header className="card-head"><h2 id="data-heading"><Icon name="lock" />Your data</h2></header>
+        <header className="card-head"><h2 id="data-heading"><Icon name="lock" />What is recorded</h2></header>
         <ul className="ticks">
-          <li>Everything stays in this browser profile. BugReel makes no network requests and has no account or telemetry. Local processing still handles your data: page interactions, URLs, console and network errors, and anything you choose to include.</li>
-          <li>Typed text is <strong>not</strong> recorded unless you enable it for a session. Password fields are never recorded: their values are never read, and neither are fields that look sensitive (email, phone, payment, identifiers).</li>
-          <li>Request and response bodies, cookies, headers, and page storage are not collected. Console and network evidence is limited to the recorded page's main frame. URLs and messages are redacted on a best-effort basis: tokens, emails, and long numbers are caught, but names and other personal text on the page are not reliably detected.</li>
-          <li>Screenshots are taken only when you ask. They show everything on screen, including embedded frames and sensitive text, and their pixels are not redacted; you review each one before it can be exported.</li>
-          <li>Deleting a session removes it from BugReel; files you already exported stay in your downloads folder.</li>
-          <li>While recording, a small "BugReel recording" indicator is added to the page.</li>
+          <li>Your clicks and form actions (with the labels of what you used), page addresses, console and failed-request errors, and screenshots you take. Used only for your review and the files you export.</li>
+          <li>It stays in this browser profile. No network requests, account or telemetry.</li>
+          <li>Typed text is off unless you turn it on. Password fields are never recorded.</li>
+          <li>Redaction is best-effort: names and other personal text on the page are not reliably detected. Screenshots are not redacted at all and show everything on screen.</li>
         </ul>
       </section>
+
+      <details className="card more" open={revisiting} data-testid="onboarding-more">
+        <summary>More about the permission and your data</summary>
+        <ul className="ticks">
+          <li>The permission cannot be made optional.</li>
+          <li>Recording stops if the tab moves to a different site.</li>
+          <li>While recording, a small “BugReel recording” label is added to the page.</li>
+          <li>Console and network evidence is limited to the recorded page's main frame.</li>
+          <li>Never read: password values, and fields that look sensitive (email, phone, payment, ID numbers, one-time codes, usernames marked as such by the page).</li>
+          <li>Typed text is turned on for one session at a time.</li>
+          <li>Text typed in a rich-text editor is never stored; only a note that typing happened.</li>
+          <li>While typed text is off, query values and fragments are also hidden in addresses the page creates. Text that becomes part of an address path is not detected.</li>
+          <li>Not collected: request or response bodies, headers, cookies, page storage.</li>
+          <li>Also saved: times, window size, Chrome version.</li>
+          <li>Local processing still handles your data, including anything you choose to include.</li>
+          <li>Redaction of addresses and messages catches tokens, emails and long numbers.</li>
+          <li>Screenshots are taken only when you ask. They show everything on screen, including embedded frames and sensitive text. Each stays out of exports until you review and include it.</li>
+          <li>Deleting a session removes it from BugReel; files you already exported stay in your downloads folder.</li>
+        </ul>
+      </details>
 
       <button className="primary lg block" data-testid="onboarding-done" onClick={onDone}>{revisiting ? 'Done' : 'I understand, continue'}</button>
     </div>

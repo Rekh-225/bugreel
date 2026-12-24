@@ -17,7 +17,7 @@ export function originOf(url: string) {
 
 export type PayloadIdentity = { sessionId: string; token: string; origin: string; recordValues: boolean };
 export type ParsedPayload =
-  | { kind: 'interaction'; doc: string; ts: number; url: string; type: typeof INTERACTION_TYPES[number]; selector: Selector; element: ElementInfo; value?: string; valueOmitted?: ValueOmission; viaClick?: boolean }
+  | { kind: 'interaction'; doc: string; ts: number; url: string; type: typeof INTERACTION_TYPES[number]; selector: Selector; element: ElementInfo; value?: string; valueOmitted?: ValueOmission; viaClick?: boolean; editedFrom?: number }
   | { kind: 'unsupported'; doc: string; ts: number; url: string; reason: UnsupportedReason; description: string }
   | { kind: 'state'; doc: string; ts: number; url: string; paused: boolean };
 
@@ -68,6 +68,7 @@ export function parsePayload(raw: unknown, identity: PayloadIdentity): ParsedPay
   if (!optionalString(payload.value, 2000) || (payload.valueOmitted !== undefined && !OMISSIONS.includes(payload.valueOmitted as ValueOmission))) return null;
   if (payload.viaClick !== undefined && typeof payload.viaClick !== 'boolean') return null;
   if (payload.value !== undefined && payload.valueOmitted !== undefined) return null;
+  if (payload.editedFrom !== undefined && !(typeof payload.editedFrom === 'number' && payload.editedFrom <= ts)) return null;
   let value = payload.value as string | undefined;
   let valueOmitted = payload.valueOmitted as ValueOmission | undefined;
   const type = payload.type as typeof INTERACTION_TYPES[number];
@@ -76,7 +77,7 @@ export function parsePayload(raw: unknown, identity: PayloadIdentity): ParsedPay
   return {
     kind, doc, ts, url, type, selector, element,
     ...(value !== undefined ? { value } : {}), ...(valueOmitted ? { valueOmitted } : {}),
-    ...(payload.viaClick !== undefined ? { viaClick: payload.viaClick as boolean } : {}),
+    ...(payload.viaClick !== undefined ? { viaClick: payload.viaClick as boolean } : {}), ...(payload.editedFrom !== undefined ? { editedFrom: payload.editedFrom as number } : {}),
   };
 }
 

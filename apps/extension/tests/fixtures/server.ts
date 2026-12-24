@@ -170,6 +170,23 @@ log('error', new TypeError('Cannot save the order'), 'after 3 attempts');
 log('only', { status: 500, reason: 'db' }, 'while saving the order');
 `);
 
+// A search field that changes the address while typing: the path on every edit, or (?mode=query) the query after a
+// 200 ms pause. "Open" fails only when the address belongs to a search.
+const liveSearchPage = page('Live search', `
+<h1>Live search</h1>
+<label>Find <input id="find"></label><button id="open">Open</button>
+<p id="result" role="status"></p>`, `
+let timer;
+const query = new URLSearchParams(location.search).get('mode') === 'query';
+document.getElementById('find').addEventListener('input', event => {
+  const text = encodeURIComponent(event.target.value);
+  clearTimeout(timer);
+  if (query) timer = setTimeout(() => history.replaceState({}, '', '/live-search/results?q=' + text), 200);
+  else history.pushState({}, '', '/live-search/find/' + text);
+});
+document.getElementById('open').addEventListener('click', async () => { await fetch(location.pathname === '/live-search' ? '/api/ok' : '/api/fail'); document.getElementById('result').textContent = 'opened'; });
+`);
+
 export type FixtureServer = { origin: string; otherOrigin: string; url: (path: string) => string; close: () => Promise<void> };
 
 export async function startFixtureServer(): Promise<FixtureServer> {
@@ -187,6 +204,7 @@ export async function startFixtureServer(): Promise<FixtureServer> {
     if (url.pathname === '/results') return html(resultsPage);
     if (url.pathname === '/decoy.html') return html(decoyPage(`http://localhost:${port}`));
     if (url.pathname === '/exceptions.html') return html(exceptionsPage);
+    if (url.pathname.startsWith('/live-search')) return html(liveSearchPage);
     if (url.pathname === '/console.html') return html(consolePage);
     if (url.pathname === '/frame.html') return html(page('Frame', '<button id="in-frame">Inside frame</button><button id="frame-error">Frame error</button><button id="frame-throw">Frame throw</button><button id="frame-fetch">Frame fetch</button>', `
 document.getElementById('frame-error').addEventListener('click', () => console.error('FRAME_ONLY_ERROR from the embedded frame'));

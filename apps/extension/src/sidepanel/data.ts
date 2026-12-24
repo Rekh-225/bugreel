@@ -34,7 +34,22 @@ export const defaultReview = (sessionId: string): ReviewRecord => ({
   sessionId, title: '', expected: '', actual: '', notes: '', excludedActionIds: [], excludedEvidenceIds: [], failureEvidenceId: null, includeScreenshot: false, updatedAt: new Date().toISOString(),
 });
 
-const interactionsOf = (records: EventRecord[]): RecordedEvent[] => records.flatMap(record => record.kind === 'interaction' ? [record.event] : []);
+/** Recorded events in the order they happened. Typing is reported after a short delay, so address changes it caused
+ *  (live search) are stored first; they move behind it, and in-page ones count as caused by it. */
+export function interactionsOf(records: EventRecord[]): RecordedEvent[] {
+  const events: RecordedEvent[] = [];
+  for (const record of records) {
+    if (record.kind !== 'interaction') continue;
+    const { event, editedFromMs } = record;
+    let index = events.length;
+    if (editedFromMs !== undefined) while (index > 0 && events[index - 1].type === 'navigation' && events[index - 1].elapsedMs >= editedFromMs) index--;
+    const moved = events.splice(index).map(navigation => ({
+      ...navigation, ...(navigation.elapsedMs < event.elapsedMs ? { elapsedMs: event.elapsedMs, timestamp: event.timestamp } : {}), ...(navigation.sameDocument ? { causedByAction: true } : {}),
+    }));
+    events.push(event, ...moved);
+  }
+  return events;
+}
 
 export async function loadSessionData(sessionId: string): Promise<SessionData | undefined> {
   const [session, records, review, screenshot] = await Promise.all([getSession(sessionId), getEvents(sessionId), getReview(sessionId), getScreenshot(sessionId)]);

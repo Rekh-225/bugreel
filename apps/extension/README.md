@@ -67,7 +67,7 @@ Pressing **Cancel** on Chrome's debugging banner, closing the tab, or navigating
 | Category | Captured | Notes |
 | --- | --- | --- |
 | Clicks | Buttons, links, checkboxes, radios, submit inputs, and other interactive elements | Clicks that only focus a text field are dropped during normalization. |
-| Typing | Text-like `<input>` types and `<textarea>` | Repeated keystrokes become one *fill* step. Values are omitted unless value recording is on; password and sensitive fields are always omitted. Text typed in a rich-text editor is never stored, with value recording on or off. |
+| Typing | Text-like `<input>` types and `<textarea>` | Repeated keystrokes become one *fill* step, timed at the last edit. Address changes the page makes while you type (live search) follow it as one wait for the final address. Values are omitted unless value recording is on; password and sensitive fields are always omitted. Text typed in a rich-text editor is never stored, with value recording on or off. |
 | Selects | `<select>` changes | Option values follow the same value-recording rule. |
 | Form submission | Submit clicks and Enter in a field | Enter becomes a `press('Enter')` step; a submit click is not duplicated. |
 | Navigation | Full-page loads, reloads, redirects, and same-origin SPA route changes | Navigations caused by a step become `waitForURL`; typed navigations become `goto`. |
@@ -148,7 +148,7 @@ packages/core/src          Portable model, normalization, sanitization, schema, 
 
 **Persistence.** Each captured record is appended to IndexedDB immediately. Coordination state (tab, session, token, binding, context IDs, frame map, pause state) lives in `chrome.storage.session`, which survives worker restarts but is cleared by Chrome on browser or extension restart. Raw URLs from CDP events are transient: the coordination state keeps only sanitized URLs, session-salted SHA-256 digests of the current and last recorded addresses and of addresses you opened, and the highest history entry number. Resume uses the digests to detect that the page changed while paused without retaining credentials, secret query values, or fragments. On startup the worker checks whether its debugger session still exists; if not, the session is marked interrupted. Sessions found in a recording state with no live coordination state are marked interrupted with the *browser-restart* reason. Recording is never resumed automatically.
 
-**Events processed in order.** All CDP events and commands run through one serialized queue, so a Stop cannot overtake the typing flushed by the page, and the same document nonce cannot be reused after a navigation.
+**Events processed in order.** All CDP events and commands run through one serialized queue, so a Stop cannot overtake the typing flushed by the page, and the same document nonce cannot be reused after a navigation. Typing is reported 600 ms after the last edit, so address changes it caused are stored before it; the panel and exports put them back behind it, using the time of its first edit.
 
 **Traffic is never blocked.** The extension only listens to `Network` events; it does not use `Fetch` interception or `declarativeNetRequest`, and it requests `Network.enable` with zero buffer sizes so Chrome does not retain bodies for it.
 

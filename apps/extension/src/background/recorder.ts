@@ -302,8 +302,8 @@ async function persist(active: ActiveRecording, record: EventRecord, accept: (se
   }
 }
 
-async function storeInteraction(active: ActiveRecording, event: RecordedEvent) {
-  const result = await persist(active, { sessionId: active.sessionId, id: event.id, kind: 'interaction', event }, session => {
+async function storeInteraction(active: ActiveRecording, event: RecordedEvent, editedFromMs?: number) {
+  const result = await persist(active, { sessionId: active.sessionId, id: event.id, kind: 'interaction', event, ...(editedFromMs !== undefined ? { editedFromMs } : {}) }, session => {
     if (session.counts.interactions >= MAX_INTERACTIONS) { session.counts.dropped++; return false; }
     event.sequence = session.counts.interactions++;
     return true;
@@ -383,7 +383,7 @@ async function onBinding(active: ActiveRecording, params: Params) {
     await storeEvidence(active, { sessionId: active.sessionId, id: crypto.randomUUID(), kind: 'unsupported', item: { id: crypto.randomUUID(), reason: 'no-selector', description: 'An element identifier looked like personal or secret data and was not recorded', ...clockFor(active, parsed.ts) } });
     return;
   }
-  await storeInteraction(active, interactionEvent(parsed, crypto.randomUUID(), 0, active.startedAt, addressPolicy(active)));
+  await storeInteraction(active, interactionEvent(parsed, crypto.randomUUID(), 0, active.startedAt, addressPolicy(active)), parsed.editedFrom === undefined ? undefined : clockFor(active, parsed.editedFrom).elapsedMs);
 }
 
 const clockFor = (active: ActiveRecording, ts: number) => {
@@ -408,7 +408,7 @@ function openedByUser(active: ActiveRecording, url: string, digest: string, hist
   return revisit ? active.openedUrlDigests.includes(digest) : TYPED.includes(entry.transitionType);
 }
 
-async function onNavigation(active: ActiveRecording, url: string, sameDocument: boolean) {
+async function onNavigation(active: ActiveRecording, url: string, sameDocument: boolean, now: number) {
   if (active.status === 'stopping') return;
   if (originOf(url) !== active.origin) {
     // Nothing is captured while paused, including where the tab went; the reason alone ends the recording.
@@ -429,7 +429,6 @@ async function onNavigation(active: ActiveRecording, url: string, sameDocument: 
   const transition = history?.entries[history.currentIndex]?.transitionType;
   const reload = transition === 'reload';
   const typed = !!transition && TYPED.includes(transition);
-  const now = Date.now();
   await storeInteraction(active, {
     id: crypto.randomUUID(), sequence: 0, type: 'navigation', ...clockFor(active, now), url: sanitized,
     causedByAction: !reload && !typed && now - active.lastInteractionAt < ACTION_NAVIGATION_WINDOW_MS,
@@ -437,10 +436,10 @@ async function onNavigation(active: ActiveRecording, url: string, sameDocument: 
   });
 }
 
-async function onCdpEvent(source: chrome.debugger.Debuggee, method: string, params: Params) {
+/** `now` is when Chrome delivered the event, which may be well before the queue gets to it. */
+async function onCdpEvent(source: chrome.debugger.Debuggee, method: string, params: Params, now: number) {
   const active = await loadActive();
   if (!active || source.tabId !== active.tabId) return;
-  const now = Date.now();
   switch (method) {
     case 'Runtime.executionContextCreated': {
       const context = params.context;
@@ -465,10 +464,10 @@ async function onCdpEvent(source: chrome.debugger.Debuggee, method: string, para
       if (!frame || frame.parentId) return;
       active.mainFrameId = frame.id;
       const url = frame.unreachableUrl && originOf(frame.unreachableUrl) === active.origin ? frame.unreachableUrl : `${frame.url}${frame.urlFragment ?? ''}`;
-      return onNavigation(active, url, false);
+      return onNavigation(active, url, false, now);
     }
     case 'Page.navigatedWithinDocument':
-      if (params.frameId === active.mainFrameId) return onNavigation(active, params.url, true);
+      if (params.frameId === active.mainFrameId) return onNavigation(active, params.url, true, now);
       return;
     case 'Runtime.consoleAPICalled': {
       // Runtime.enable replays messages logged earlier in the page's lifetime; only keep those from this session.
@@ -523,7 +522,7 @@ async function onCdpEvent(source: chrome.debugger.Debuggee, method: string, para
 // Chrome event wiring and recovery
 
 export function registerListeners() {
-  chrome.debugger.onEvent.addListener((source, method, params) => { void serialize(() => onCdpEvent(source, method, (params ?? {}) as Params)).catch(() => undefined); });
+  chrome.debugger.onEvent.addListener((source, method, params) => { const now = Date.now(); void serialize(() => onCdpEvent(source, method, (params ?? {}) as Params, now)).catch(() => undefined); });
   chrome.debugger.onDetach.addListener((source, reason) => {
     void serialize(async () => {
       const active = await loadActive();

@@ -231,7 +231,8 @@ function main(config: Config) {
   let sequence = 0;
   let paused = config.paused;
   let active = true;
-  let pending: { element: HTMLInputElement | HTMLTextAreaElement; timer: number } | null = null;
+  // `from` and `to` are the times of the first and last edit; the step is reported later but happened then.
+  let pending: { element: HTMLInputElement | HTMLTextAreaElement; timer: number; from: number; to: number } | null = null;
   let clickedSubmitter: Element | null = null;
   let lastInput: HTMLInputElement | HTMLTextAreaElement | null = null;
   const reported = new WeakMap<Element, number>();
@@ -274,7 +275,7 @@ function main(config: Config) {
   }
   function flushPending() {
     if (!pending) return;
-    const { element, timer } = pending;
+    const { element, timer, from, to } = pending;
     clearTimeout(timer);
     pending = null;
     // Nothing is read or reported while paused or after stop; the edit stays unreported (a recording gap).
@@ -282,7 +283,7 @@ function main(config: Config) {
     const described = describe(element);
     dirty.delete(element);
     if (!described.selector) return unsupported('no-selector', `Typing in ${shortName(element)} could not be given a reliable selector`, element);
-    send({ kind: 'interaction', type: 'input', ...described, ...valuePayload(element) });
+    send({ kind: 'interaction', type: 'input', ts: to, editedFrom: from, ...described, ...valuePayload(element) });
   }
 
   document.addEventListener('click', event => {
@@ -316,7 +317,8 @@ function main(config: Config) {
     dirty.add(target);
     if (pending && pending.element !== target) flushPending();
     if (pending) clearTimeout(pending.timer);
-    pending = { element: target, timer: setTimeout(flushPending, 600) as unknown as number };
+    const now = Date.now();
+    pending = { element: target, timer: setTimeout(flushPending, 600) as unknown as number, from: pending?.from ?? now, to: now };
   }, options);
 
   document.addEventListener('change', event => {

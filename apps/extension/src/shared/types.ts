@@ -25,7 +25,8 @@ export type SessionRecord = {
 
 type EventBase = { key?: number; sessionId: string; id: string };
 export type EventRecord =
-  | EventBase & { kind: 'interaction'; event: RecordedEvent }
+  /** `editedFromMs`: when the first edit of a typing step happened; its `event` carries the time of the last one. */
+  | EventBase & { kind: 'interaction'; event: RecordedEvent; editedFromMs?: number }
   | EventBase & { kind: 'console'; item: ConsoleItem }
   | EventBase & { kind: 'network'; item: NetworkItem }
   | EventBase & { kind: 'unsupported'; item: UnsupportedStep };

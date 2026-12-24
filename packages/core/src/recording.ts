@@ -334,10 +334,11 @@ export function assertionGap(item: ConsoleItem | NetworkItem): string | null {
   return null;
 }
 
-/** The recorded action most likely to have triggered a piece of evidence: the last one that started before it. */
-export function triggerActionIndex(actions: { elapsedMs: number }[], elapsedMs: number) {
+/** The recorded action most likely to have triggered a piece of evidence: the last one that started before it. A wait for
+ * an address triggers nothing: it is an effect of the action before it, which may have caused the evidence as well. */
+export function triggerActionIndex(actions: Pick<Action, 'type' | 'elapsedMs'>[], elapsedMs: number) {
   let index = -1;
-  actions.forEach((action, position) => { if (action.elapsedMs <= elapsedMs) index = position; });
+  actions.forEach((action, position) => { if (action.type !== 'waitForURL' && action.elapsedMs <= elapsedMs) index = position; });
   return index;
 }
 

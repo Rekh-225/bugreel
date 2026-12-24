@@ -29,6 +29,17 @@ test('Playwright draft: unverified label, escaped steps, placeholders, and an HT
   expect(source).not.toContain('eval(');
 });
 
+test('Playwright draft: observation starts before the action that caused a wait for an address, never between the two', () => {
+  const input = sampleInput();
+  const draft = (elapsedMs: number) => generatePlaywright(buildRecording({ ...input, events: [...input.events, event('navigation', elapsedMs, { url: 'https://shop.example/cart/failed', causedByAction: true })] }));
+  const order = (source: string) => ['3. Enter', 'const responseStatuses', '4. Click Checkout', '5. Wait for navigation to /cart/failed'].map(part => source.indexOf(part));
+  for (const elapsedMs of [3950, 4050]) { // the address changes before the failure (recorded at 4 s), or after it
+    const positions = order(draft(elapsedMs));
+    expect(positions).not.toContain(-1);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  }
+});
+
 test('Playwright draft: no selected evidence produces an action-only draft with an explicit TODO', () => {
   const source = generatePlaywright(buildRecording(sampleInput({ review: { ...sampleInput().review, failureEvidenceId: null, actual: 'Total shows NaN\nafter applying the coupon' } })));
   expect(syntaxErrors(source)).toEqual([]);

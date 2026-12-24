@@ -196,6 +196,35 @@ const slowPage = page('Slow', `
 document.getElementById('later').addEventListener('click', () => setTimeout(() => { location.href = '/second.html'; }, 4000));
 `);
 
+// Steps that plain clicks and typing do not cover. The page handles Enter itself and clears the field; "Apply" fails only
+// for volume 100 with colour #336699; dialog texts, defaults, and answers must never be stored.
+const lostStepsPage = page('Lost steps', `
+<h1>Lost steps</h1>
+<label>Message <textarea id="chat"></textarea></label>
+<form id="tags"><label>Tag <input id="tag"></label><label>Second <input id="second"></label><button>Save tags</button></form>
+<form id="find"><label>Find <input id="query"></label><button>Search</button></form>
+<form id="login"><label>Password <input id="pw" type="password"></label><label>Email <input id="email"></label><label>Case <textarea id="case" data-private></textarea></label></form>
+<div id="custom" role="button" tabindex="0">Custom action</div>
+<label>Volume <input id="volume" type="range" min="0" max="100" value="20"></label>
+<label>Accent <input id="accent" value="#"></label>
+<button id="apply">Apply</button>
+<button id="delete">Delete item</button><button id="rename">Rename item</button>
+<ul><li id="row">Buy milk</li></ul>
+<div id="editor" contenteditable="true" style="min-height:30px;border:1px solid"></div>
+<p id="result" role="status"></p>`, `
+const $ = id => document.getElementById(id), done = text => { $('result').textContent = text; };
+const onEnter = (id, action) => $(id).addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); action($(id).value); $(id).value = ''; } });
+onEnter('chat', text => { history.pushState({}, '', '/lost-steps/sent'); fetch(text === 'hello team' ? '/api/fail' : '/api/ok', { method: 'POST' }); done('sent'); });
+onEnter('tag', text => done('tag ' + text));
+for (const id of ['pw', 'email', 'case']) onEnter(id, () => done(id));
+$('custom').addEventListener('keydown', event => { if (event.key === 'Enter') done('custom'); });
+$('find').addEventListener('submit', event => { event.preventDefault(); done('found ' + $('query').value); });
+$('apply').addEventListener('click', () => { fetch($('volume').value === '100' && $('accent').value === '#336699' ? '/api/fail' : '/api/ok', { method: 'POST' }); done('applied'); });
+$('delete').addEventListener('click', () => done(confirm('Delete the file of patient zebra?') ? 'deleted' : 'kept'));
+$('rename').addEventListener('click', () => done('renamed ' + prompt('Rename zebra to', 'zebra default')));
+$('row').addEventListener('dblclick', () => done('editing'));
+`);
+
 export type FixtureServer = { origin: string; otherOrigin: string; url: (path: string) => string; close: () => Promise<void> };
 
 export async function startFixtureServer(): Promise<FixtureServer> {
@@ -211,6 +240,7 @@ export async function startFixtureServer(): Promise<FixtureServer> {
     if (url.pathname === '/fields.html') return html(fieldsPage);
     if (url.pathname === '/address.html') return html(addressPage);
     if (url.pathname === '/results') return html(resultsPage);
+    if (url.pathname.startsWith('/lost-steps')) return html(lostStepsPage);
     if (url.pathname === '/slow.html') return html(slowPage);
     if (url.pathname === '/slow-results') { setTimeout(() => html(resultsPage), 4000); return; }
     if (url.pathname === '/decoy.html') return html(decoyPage(`http://localhost:${port}`));

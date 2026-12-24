@@ -14,6 +14,8 @@ let cache: ActiveRecording | null | undefined;
 const pendingRequests = new Map<string, PendingRequest>();
 /** When the tab's latest document request was sent. A slow page commits its navigation long after the click behind it. */
 let navigationStart: { loaderId: string; at: number } | undefined;
+/** The open JavaScript dialog: only its kind and when it appeared, never its text. */
+let dialog: { kind: string; at: number } | undefined;
 
 async function loadActive() {
   if (cache === undefined) cache = ((await chrome.storage.session.get('active')).active as ActiveRecording | undefined) ?? null;
@@ -151,6 +153,7 @@ export function start(tabId: number, recordValues: boolean) {
       await putSession(session);
       created = active;
       pendingRequests.clear();
+      dialog = undefined;
       await send(tabId, 'Page.enable');
       await send(tabId, 'Runtime.enable');
       await send(tabId, 'Network.enable', { maxPostDataSize: 0, maxResourceBufferSize: 0, maxTotalBufferSize: 0 });
@@ -216,7 +219,9 @@ export async function stop() {
   await evaluateInWorld(active, 'globalThis.__bugreelCapture?.shutdown()').catch(() => undefined);
   await serialize(async () => {
     const current = await loadActive();
-    if (current?.sessionId === active.sessionId) await finish(current, 'completed', null);
+    if (current?.sessionId !== active.sessionId) return;
+    if (dialog && !await storeDialog(current, 'was still open when the recording stopped')) return;
+    await finish(current, 'completed', null);
   });
   return { sessionId: active.sessionId };
 }
@@ -325,6 +330,15 @@ async function storeEvidence(active: ActiveRecording, record: EventRecord) {
     session.counts[key]++;
     return true;
   });
+}
+
+const DIALOGS: Record<string, string> = { alert: 'An alert', confirm: 'A confirm', prompt: 'A prompt', beforeunload: 'A "Leave site?"' };
+
+/** Notes the open dialog. No reason in schema v1 fits a dialog; `no-selector` is the closest: it is not part of the page. */
+async function storeDialog(active: ActiveRecording, outcome: string) {
+  const { kind, at } = dialog!;
+  dialog = undefined;
+  return storeEvidence(active, { sessionId: active.sessionId, id: crypto.randomUUID(), kind: 'unsupported', item: { id: crypto.randomUUID(), reason: 'no-selector', description: `${DIALOGS[kind] ?? 'A'} dialog appeared and ${outcome}; dialogs are not replayed`, ...clockFor(active, at) } });
 }
 
 const capturing = (active: ActiveRecording) => active.status === 'recording' || active.status === 'stopping';
@@ -472,6 +486,16 @@ async function onCdpEvent(source: chrome.debugger.Debuggee, method: string, para
     case 'Page.navigatedWithinDocument':
       if (params.frameId === active.mainFrameId) return onNavigation(active, params.url, true, now);
       return;
+    case 'Page.javascriptDialogOpening':
+      dialog = capturing(active) ? { kind: String(params.type), at: now } : undefined;
+      return;
+    case 'Page.javascriptDialogClosed': {
+      if (!dialog || !capturing(active)) { dialog = undefined; return; }
+      if (!await storeDialog(active, params.result ? 'was accepted' : 'was dismissed')) return;
+      active.lastInteractionAt = now;
+      await saveActive(active);
+      return;
+    }
     case 'Runtime.consoleAPICalled': {
       // Runtime.enable replays messages logged earlier in the page's lifetime; only keep those from this session.
       if (!capturing(active) || ownContext(active, params.executionContextId) || beforeStart(active, params.timestamp)) return;

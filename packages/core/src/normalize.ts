@@ -82,7 +82,7 @@ export function normalizeCapture(events: RecordedEvent[]): Action[] {
       actions.push({ ...base, type: 'click', selector: event.selector, label: `Click ${name}` });
     } else if (event.type === 'submit' && !event.viaClick) {
       if (previous?.type === 'press' && sameSelector(previous.selector, event.selector) && event.elapsedMs - previous.elapsedMs < 250) continue;
-      actions.push({ ...base, type: 'press', selector: event.selector, value: 'Enter', label: `Submit form from ${name}` });
+      actions.push({ ...base, type: 'press', selector: event.selector, value: 'Enter', label: `Press Enter in ${name}` });
     }
   }
   return actions;

@@ -9,7 +9,7 @@ type Controller = { sessionId: string; setPaused(paused: boolean): void; flush()
 type Scope = typeof globalThis & { __bugreelCapture?: Controller; __bugreelCaptureMain?: (config: Config) => void } & Record<string, unknown>;
 const scope = globalThis as Scope;
 
-const TEXT_TYPES = ['', 'text', 'search', 'url', 'number', 'email', 'tel', 'password', 'date', 'datetime-local', 'month', 'time', 'week'];
+const VALUE_TYPES = ['', 'text', 'search', 'url', 'number', 'email', 'tel', 'password', 'date', 'datetime-local', 'month', 'time', 'week', 'range', 'color'];
 const TEST_ATTRIBUTES = ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
 const INTERACTIVE = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [onclick], [tabindex]:not([tabindex="-1"])';
 // Regions whose text is typed by the user. Inputs hold no text nodes; a textarea's can mirror its value (React does this).
@@ -37,7 +37,7 @@ const redacted = (value: string) => redactText(value, 400) !== value;
 const autoId = (id: string) => id.length > 60 || /^\d|[0-9a-f]{8,}|\d{4,}|^:r|^(ember|react|mui|radix|headlessui|rc_|jsx-|__)/i.test(id);
 const isFormControl = (el: Element): el is HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
 const inputType = (el: Element) => el instanceof HTMLInputElement ? (el.getAttribute('type') || '').toLowerCase() : '';
-const isTextField = (el: EventTarget | null): el is HTMLInputElement | HTMLTextAreaElement => el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.includes(inputType(el)));
+const isValueField = (el: EventTarget | null): el is HTMLInputElement | HTMLTextAreaElement => el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && VALUE_TYPES.includes(inputType(el)));
 
 function roleOf(el: Element): AriaRole | undefined {
   const explicit = el.getAttribute('role')?.trim().split(/\s+/)[0];
@@ -235,6 +235,10 @@ function main(config: Config) {
   let pending: { element: HTMLInputElement | HTMLTextAreaElement; timer: number; from: number; to: number } | null = null;
   let clickedSubmitter: Element | null = null;
   let lastInput: HTMLInputElement | HTMLTextAreaElement | null = null;
+  // The field in which Enter was the latest user action: a submission that follows is its effect, not another step.
+  let entered: HTMLInputElement | null = null;
+  /** Enter in a text area or on a custom control, reported once the page is known to have handled it. */
+  let lateEnter: { event: KeyboardEvent; report: () => void } | null = null;
   const reported = new WeakMap<Element, number>();
   // Fields edited since their last report. Deduplication uses this flag, never the field's value, so
   // password, sensitive, and not-recorded fields are never read (not even to compare or hash them).
@@ -273,7 +277,14 @@ function main(config: Config) {
     const omitted = policy(element);
     return omitted ? { valueOmitted: omitted } : { value: String(element.value).slice(0, 2000) };
   }
+  function settleEnter() {
+    if (!lateEnter?.event.defaultPrevented || lateEnter.event.eventPhase !== 0) return; // not handled, or still being handled
+    const { report } = lateEnter;
+    lateEnter = null;
+    report();
+  }
   function flushPending() {
+    settleEnter();
     if (!pending) return;
     const { element, timer, from, to } = pending;
     clearTimeout(timer);
@@ -299,19 +310,35 @@ function main(config: Config) {
     if (element instanceof HTMLElement && element.isContentEditable) return;
     if (element instanceof HTMLInputElement && inputType(element) === 'file') return unsupported('file-input', `File selection in ${shortName(element)} cannot be recorded`, element);
     if ((element instanceof HTMLButtonElement && element.type === 'submit') || (element instanceof HTMLInputElement && ['submit', 'image'].includes(inputType(element)))) {
+      if (event.detail === 0 && entered && element.form === entered.form) return; // Chrome's own click for Enter in a field
       clickedSubmitter = element;
       setTimeout(() => { if (clickedSubmitter === element) clickedSubmitter = null; }, 0);
     }
+    // The value of a slider or colour field is the step; a click would replay in the middle of the slider.
+    if (['range', 'color'].includes(inputType(element))) return;
     const described = describe(element);
     if (!described.selector) return unsupported('no-selector', `Click on ${shortName(element)} could not be given a reliable selector`, element);
     send({ kind: 'interaction', type: 'click', ...described });
   }, options);
 
+  // Drafts cannot repeat these gestures. A double click also stays recorded as its two clicks. In a text field they only
+  // select or edit text, which is recorded as typing.
+  for (const [type, gesture] of [['dblclick', 'Double click'], ['contextmenu', 'Right click']]) document.addEventListener(type, event => {
+    if (!event.isTrusted || !capturing() || !(event.target instanceof Element)) return;
+    const target = event.target;
+    if (isValueField(target) && !target.readOnly) return;
+    flushPending();
+    const element = target.closest(INTERACTIVE) ?? target;
+    const name = element === document.body || element === document.documentElement ? 'the page' : isEditable(element) ? shortName(element, 'the text editor') : shortName(element);
+    unsupported('drag-drop', `${gesture} on ${name} cannot be replayed`);
+  }, options);
+  document.addEventListener('pointerdown', () => { entered = null; }, options);
+
   document.addEventListener('input', event => {
     if (!event.isTrusted || !capturing()) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.isContentEditable) return unsupported('contenteditable', `Typing in ${shortName(target, 'the rich-text editor')} cannot be replayed`, target);
-    if (!isTextField(target)) return;
+    if (!isValueField(target)) return;
     policy(target); // latch sensitivity when the edit happens, before the page can change the field's attributes
     lastInput = target;
     dirty.add(target);
@@ -334,7 +361,7 @@ function main(config: Config) {
       if (!described.selector) return unsupported('no-selector', `Selection in ${shortName(target)} could not be given a reliable selector`, target);
       return send({ kind: 'interaction', type: 'select', ...described, ...(target.multiple ? { valueOmitted: 'sensitive' } : valuePayload(target)) });
     }
-    if (!isTextField(target)) return;
+    if (!isValueField(target)) return;
     if (pending?.element === target) return flushPending();
     // A blur-time change after the debounced flush already reported this edit carries nothing new.
     if (!dirty.has(target)) return;
@@ -344,16 +371,41 @@ function main(config: Config) {
     send({ kind: 'interaction', type: 'change', ...described, ...valuePayload(target) });
   }, options);
 
+  /** Enter in a field or on a custom control. Runs before the page's handlers, which may clear the field or remove it. */
+  function onEnter(event: KeyboardEvent, target: Element) {
+    const field = isValueField(target);
+    if (field) flushPending();
+    if (!capturing() || event.repeat) return;
+    // Native buttons and links turn Enter into a click, and an editor has its own note.
+    if (!field && (isEditable(target) || !target.matches(INTERACTIVE) || target.matches('a[href], button, input, select, summary'))) return;
+    const modifier = event.ctrlKey ? 'Ctrl' : event.metaKey ? 'Meta' : event.altKey ? 'Alt' : '';
+    if (modifier) return unsupported('keyboard', `Pressed ${modifier}+Enter in ${shortName(target)}; keyboard shortcuts are not replayed`);
+    const described = describe(target);
+    const name = shortName(target);
+    const ts = Date.now();
+    const report = (late = {}) => described.selector ? send({ kind: 'interaction', type: 'submit', viaClick: false, ts, ...late, ...described })
+      : unsupported('no-selector', `Pressing Enter in ${name} could not be given a reliable selector`, target);
+    if (target instanceof HTMLInputElement) { entered = target; return report(); }
+    if (!field && roleOf(target)) return report();
+    // In a text area Enter is a line break, part of its value, unless the page handles the key. That is known only after
+    // the page's handlers ran; `editedFrom` puts address changes they made behind the step.
+    lateEnter = { event, report: () => report({ editedFrom: ts }) };
+    setTimeout(settleEnter, 0);
+  }
+
+  document.addEventListener('keypress', event => {
+    if (!event.isTrusted || event.key !== 'Enter' || !lateEnter) return;
+    lateEnter.event = event;
+    setTimeout(settleEnter, 0);
+  }, options);
+
   document.addEventListener('keydown', event => {
     if (!event.isTrusted || event.isComposing) return;
     const target = event.target;
-    if (event.key === 'Enter' && isTextField(target) && !(target instanceof HTMLTextAreaElement)) {
-      flushPending();
-      if (!target.form) {
-        const described = describe(target);
-        if (described.selector) send({ kind: 'interaction', type: 'submit', viaClick: false, ...described });
-      }
-    } else if (event.key === 'Escape') {
+    settleEnter();
+    entered = lateEnter = null;
+    if (event.key === 'Enter' && target instanceof Element) onEnter(event, target);
+    else if (event.key === 'Escape') {
       flushPending();
       unsupported('keyboard', 'Pressed Escape; keyboard shortcuts are not replayed');
     }
@@ -362,7 +414,7 @@ function main(config: Config) {
   document.addEventListener('submit', event => {
     flushPending();
     const form = event.target instanceof HTMLFormElement ? event.target : null;
-    if (!form) return;
+    if (!form || (entered && entered.form === form)) return;
     const input = lastInput && form.contains(lastInput) ? lastInput : form.querySelector<HTMLInputElement>('input:not([type="hidden" i]):not([type="password" i]):not([type="submit" i]):not([type="button" i])');
     const viaClick = !!clickedSubmitter && event.submitter === clickedSubmitter;
     if (viaClick) return;
@@ -378,7 +430,7 @@ function main(config: Config) {
 
   document.addEventListener('focusin', event => {
     const target = event.target;
-    if (isTextField(target) || target instanceof HTMLSelectElement) policy(target);
+    if (isValueField(target) || target instanceof HTMLSelectElement) policy(target);
   }, options);
   // Any field that is a password field while this script runs, or that the page switches away from type=password,
   // keeps the password policy. Reads only the type attribute, never the value.

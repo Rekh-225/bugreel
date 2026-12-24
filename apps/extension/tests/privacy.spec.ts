@@ -102,6 +102,35 @@ test('a value getter that throws cannot break sensitive-field capture or leak th
   await stopRecording(panel);
 });
 
+test('Enter handled by the page reports the step but reads no protected field, and nothing with value recording off', async ({ context, panel, site, server }) => {
+  await site.goto(server.url('/lost-steps'));
+  await skipOnboarding(panel);
+  for (const recordValues of [true, false]) {
+    await startRecording(panel, { recordValues });
+    const sessionId = (await activeState(panel))!.sessionId;
+    await trapCaptureReads(context, ['pw', 'email', 'case'], true);
+    await trapCaptureReads(context, ['tag', 'volume'], false);
+    for (const [label, text] of [['Password', 'hunter2-secret'], ['Email', 'alice@example.com'], ['Case', 'zebra file'], ['Tag', 'blue']]) {
+      await site.getByLabel(label).pressSequentially(text);
+      await site.keyboard.press('Enter');
+    }
+    await site.getByLabel('Volume').press('End');
+    await site.waitForTimeout(800);
+    // Positive control: the ordinary fields are read once each, and only when values are recorded.
+    expect(await captureReads(context, true)).toEqual(recordValues ? ['tag', 'volume'] : []);
+    await stopRecording(panel);
+    const events = (await readDb(panel)).events.filter(event => event.sessionId === sessionId);
+    const ordinary = (value: string) => recordValues ? value : 'not-recorded';
+    expect(interactions(events).slice(1).map(step => [step.type, step.selector.value, step.valueOmitted ?? step.value])).toEqual([
+      ['input', 'Password', 'password'], ['submit', 'Password', undefined], ['input', 'Email', 'sensitive'], ['submit', 'Email', undefined],
+      ['input', 'Case', 'sensitive'], ['submit', 'Case', undefined], ['input', 'Tag', ordinary('blue')], ['submit', 'Tag', undefined], ['input', 'Volume', ordinary('100')],
+    ]);
+    for (const secret of ['hunter2', 'alice@example.com', 'zebra']) expect(JSON.stringify(events)).not.toContain(secret);
+    await panel.getByTestId('back').click();
+    await site.reload();
+  }
+});
+
 test('a field identified as a password stays protected after the page reveals it as text, also when the reveal precedes the report', async ({ context, panel, site }) => {
   await skipOnboarding(panel);
   await startRecording(panel, { recordValues: true });

@@ -58,6 +58,7 @@ Fill *Result* with PASS / FAIL / BLOCKED and a note. Expected behaviour is state
 | 22 | Pause confirmation | Click **Pause** on a normal page. | The status reads *Paused* almost immediately (a brief *Pausing…* is acceptable); no "Waiting for the page to confirm" warning remains. | |
 | 23 | Password reveal | With **Record typed text** on, type in the demo's Password field and wait a second. Then in DevTools (Elements panel) remove its `autocomplete` attribute and change `type="password"` to `type="text"`, and type more into it. (The demo has no show/hide button; removing `autocomplete` ensures only the remembered password policy protects it.) | Every step for that field shows "[password omitted]"; the JSON export contains none of the typed text. | |
 | 24 | Deletion scope wording | Open Session history and a review screen. | Both say that files already exported stay in your downloads folder. | |
+| 25 | Dialogs, slider, and gestures | On any page you own that has them: accept one `confirm` dialog and dismiss another, drag a slider, pick a colour, double-click and right-click an item, and press Enter in a chat box that sends with it. | "Not replayable" notes say each dialog was accepted or dismissed (never its text) and name the double-clicked and right-clicked element; the slider and colour appear as *Enter …* steps, not clicks; the chat box shows the typed text followed by *Press Enter in …*. | |
 
 ## Recording the results
 

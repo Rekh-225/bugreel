@@ -95,6 +95,25 @@ message.addEventListener('input', () => { message.defaultValue = message.value; 
 export const LABELLED_FIELDS = ['Phone', 'E-mail address', 'Verification code', 'Six digit code we sent you', 'Card holder', 'Expiry', 'Home address', 'Full name', 'Passenger name'];
 const fieldsPage = page('Labelled fields', `<h1>Labelled fields</h1>${LABELLED_FIELDS.map((label, index) => `<label>${label} <input id="f${index}"></label>`).join('')}`);
 
+// Pages that put typed text into addresses: a GET form, a live search (replaceState), and a failing lookup whose request,
+// console message, and exception all carry the text.
+const addressPage = page('Addresses', `
+<h1>Addresses</h1>
+<form action="/results"><input type="hidden" name="page" value="1"><label>Patient <input name="q"></label><button>Search</button></form>
+<label>Filter <input id="filter"></label>
+<label>Lookup <input id="lookup"></label><button id="find">Find</button>
+<a href="/second.html">Second page</a>
+<p id="result" role="status"></p>`, `
+document.getElementById('filter').addEventListener('input', event => history.replaceState({}, '', '/address.html?sort=name&filter=' + encodeURIComponent(event.target.value) + '#' + encodeURIComponent(event.target.value)));
+document.getElementById('find').addEventListener('click', async () => {
+  const response = await fetch('/api/fail?limit=5&q=' + encodeURIComponent(document.getElementById('lookup').value));
+  console.error('Lookup failed (' + response.url + ')');
+  document.getElementById('result').textContent = 'Lookup failed';
+  setTimeout(() => { throw new Error('No data from ' + response.url); }, 0);
+});
+`);
+const resultsPage = page('Results', '<h1>Results</h1><button id="export">Export</button><p id="result"></p>', "document.getElementById('export').addEventListener('click', async () => { await fetch('/api/fail' + location.search, { method: 'POST' }); document.getElementById('result').textContent = 'Export failed'; });");
+
 // A page where an unrelated origin fails with the same path, method, and status as the recorded site, both on
 // load (a decoy that fires before any step) and, with ?only=decoy, instead of the recorded site.
 const decoyPage = (crossOrigin: string) => page('Decoy', `
@@ -150,6 +169,8 @@ export async function startFixtureServer(): Promise<FixtureServer> {
     if (url.pathname === '/privacy.html') return html(privacyPage);
     if (url.pathname === '/editor.html') return html(editorPage);
     if (url.pathname === '/fields.html') return html(fieldsPage);
+    if (url.pathname === '/address.html') return html(addressPage);
+    if (url.pathname === '/results') return html(resultsPage);
     if (url.pathname === '/decoy.html') return html(decoyPage(`http://localhost:${port}`));
     if (url.pathname === '/exceptions.html') return html(exceptionsPage);
     if (url.pathname === '/frame.html') return html(page('Frame', '<button id="in-frame">Inside frame</button><button id="frame-error">Frame error</button><button id="frame-throw">Frame throw</button><button id="frame-fetch">Frame fetch</button>', `

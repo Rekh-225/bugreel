@@ -74,6 +74,11 @@ export type ActiveRecording = {
   lastUrlDigest: string;
   /** Digest of the raw URL at the most recently recorded navigation. */
   lastRecordedUrlDigest: string;
+  /** Digests of the raw addresses the user opened (start page, address bar); only these are stored with their query
+   *  values while typed text is not recorded. */
+  openedUrlDigests: string[];
+  /** Highest navigation-history entry id seen so far: a higher one is a new visit, not a reload or Back/Forward. */
+  lastHistoryEntryId: number;
   /** Execution context id -> frame id for the tab's page contexts (bounded), used to scope diagnostics to the main frame. */
   contexts: Record<string, string>;
 };

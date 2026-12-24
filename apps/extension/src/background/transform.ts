@@ -1,7 +1,7 @@
 // Pure transformations from untrusted inputs (content-script payloads and CDP events) to stored evidence.
 import {
   ARIA_ROLES, SELECTOR_KINDS, UNSUPPORTED_REASONS, plain, redactText, sanitizeUrl,
-  type ConsoleItem, type ElementInfo, type NetworkItem, type RecordedEvent, type Selector, type UnsupportedReason, type ValueOmission,
+  type ConsoleItem, type ElementInfo, type NetworkItem, type RecordedEvent, type SanitizeOptions, type Selector, type UnsupportedReason, type ValueOmission,
 } from '../../../../packages/core/src/index';
 import { MAX_PAYLOAD_BYTES } from '../shared/limits';
 
@@ -83,11 +83,11 @@ export function parsePayload(raw: unknown, identity: PayloadIdentity): ParsedPay
 /** A selector derived from page text that redaction would alter might contain personal data. */
 export const selectorLooksSensitive = (selector: Selector) => redactText(selector.value, 600) !== selector.value;
 
-export function interactionEvent(parsed: ParsedPayload & { kind: 'interaction' }, id: string, sequence: number, startedAt: string): RecordedEvent {
+export function interactionEvent(parsed: ParsedPayload & { kind: 'interaction' }, id: string, sequence: number, startedAt: string, addresses?: SanitizeOptions): RecordedEvent {
   const ts = Math.max(parsed.ts, Date.parse(startedAt));
   return {
     id, sequence, type: parsed.type, timestamp: new Date(ts).toISOString(), elapsedMs: ts - Date.parse(startedAt),
-    url: sanitizeUrl(parsed.url).url, selector: parsed.selector, element: parsed.element,
+    url: sanitizeUrl(parsed.url, addresses).url, selector: parsed.selector, element: parsed.element,
     ...(parsed.value !== undefined ? { value: parsed.value } : {}), ...(parsed.valueOmitted ? { valueOmitted: parsed.valueOmitted } : {}),
     ...(parsed.viaClick !== undefined ? { viaClick: parsed.viaClick } : {}),
   };
@@ -104,48 +104,48 @@ export function formatRemoteObject(object: RemoteObject) {
   return object.description || object.type || '';
 }
 
-function frames(callFrames: CallFrame[] | undefined) {
-  return (callFrames ?? []).slice(0, 5).map(frame => plain(`${frame.functionName || '<anonymous>'} (${frame.url ? sanitizeUrl(frame.url).url : 'unknown'}:${(frame.lineNumber ?? 0) + 1}:${(frame.columnNumber ?? 0) + 1})`, 300));
+function frames(callFrames: CallFrame[] | undefined, addresses?: SanitizeOptions) {
+  return (callFrames ?? []).slice(0, 5).map(frame => plain(`${frame.functionName || '<anonymous>'} (${frame.url ? sanitizeUrl(frame.url, addresses).url : 'unknown'}:${(frame.lineNumber ?? 0) + 1}:${(frame.columnNumber ?? 0) + 1})`, 300));
 }
 
-function location(frame: CallFrame | undefined) {
+function location(frame: CallFrame | undefined, addresses?: SanitizeOptions) {
   if (!frame?.url || !/^https?:/.test(frame.url)) return {};
-  return { url: sanitizeUrl(frame.url).url, line: (frame.lineNumber ?? 0) + 1, column: (frame.columnNumber ?? 0) + 1 };
+  return { url: sanitizeUrl(frame.url, addresses).url, line: (frame.lineNumber ?? 0) + 1, column: (frame.columnNumber ?? 0) + 1 };
 }
 
 const clock = (startedAt: string, now: number) => ({ timestamp: new Date(now).toISOString(), elapsedMs: Math.max(0, now - Date.parse(startedAt)) });
 
-export function consoleItem(params: { type?: string; args?: RemoteObject[]; stackTrace?: { callFrames?: CallFrame[] } }, id: string, startedAt: string, now: number): ConsoleItem | null {
+export function consoleItem(params: { type?: string; args?: RemoteObject[]; stackTrace?: { callFrames?: CallFrame[] } }, id: string, startedAt: string, now: number, addresses?: SanitizeOptions): ConsoleItem | null {
   if (params.type !== 'error' && params.type !== 'assert') return null;
   // console.assert(false, ...) reports only the message arguments; Playwright's ConsoleMessage.text() does the same.
-  const message = redactText((params.args ?? []).slice(0, 20).map(formatRemoteObject).join(' ') || (params.type === 'assert' ? 'Assertion failed' : '(empty console error)'));
-  const stack = frames(params.stackTrace?.callFrames);
-  return { id, kind: 'console', consoleType: params.type, message, ...clock(startedAt, now), ...location(params.stackTrace?.callFrames?.[0]), ...(stack.length ? { stack } : {}) };
+  const message = redactText((params.args ?? []).slice(0, 20).map(formatRemoteObject).join(' ') || (params.type === 'assert' ? 'Assertion failed' : '(empty console error)'), undefined, addresses);
+  const stack = frames(params.stackTrace?.callFrames, addresses);
+  return { id, kind: 'console', consoleType: params.type, message, ...clock(startedAt, now), ...location(params.stackTrace?.callFrames?.[0], addresses), ...(stack.length ? { stack } : {}) };
 }
 
-export function exceptionItem(details: { text?: string; exception?: RemoteObject; url?: string; lineNumber?: number; columnNumber?: number; stackTrace?: { callFrames?: CallFrame[] } }, id: string, startedAt: string, now: number): ConsoleItem {
+export function exceptionItem(details: { text?: string; exception?: RemoteObject; url?: string; lineNumber?: number; columnNumber?: number; stackTrace?: { callFrames?: CallFrame[] } }, id: string, startedAt: string, now: number, addresses?: SanitizeOptions): ConsoleItem {
   const description = details.exception?.description?.split('\n')[0] || (details.exception ? formatRemoteObject(details.exception) : '') || details.text || 'Uncaught exception';
-  const stack = frames(details.stackTrace?.callFrames);
+  const stack = frames(details.stackTrace?.callFrames, addresses);
   const top = details.stackTrace?.callFrames?.[0] ?? (details.url ? { url: details.url, lineNumber: details.lineNumber, columnNumber: details.columnNumber } : undefined);
-  return { id, kind: 'exception', message: redactText(description), ...clock(startedAt, now), ...location(top), ...(stack.length ? { stack } : {}) };
+  return { id, kind: 'exception', message: redactText(description, undefined, addresses), ...clock(startedAt, now), ...location(top, addresses), ...(stack.length ? { stack } : {}) };
 }
 
 export type PendingRequest = { method: string; url: string };
 
-export function httpItem(request: PendingRequest, response: { status?: number; statusText?: string }, resourceType: string | undefined, id: string, startedAt: string, now: number): NetworkItem | null {
+export function httpItem(request: PendingRequest, response: { status?: number; statusText?: string }, resourceType: string | undefined, id: string, startedAt: string, now: number, addresses?: SanitizeOptions): NetworkItem | null {
   const status = response.status;
   if (typeof status !== 'number' || !Number.isInteger(status) || status < 400 || status > 599) return null;
   return {
-    id, kind: 'http', method: request.method, url: sanitizeUrl(request.url).url, status,
+    id, kind: 'http', method: request.method, url: sanitizeUrl(request.url, addresses).url, status,
     ...(response.statusText ? { statusText: redactText(plain(response.statusText, 100), 100) } : {}),
     ...(resourceType ? { resourceType: plain(resourceType, 40) } : {}), ...clock(startedAt, now),
   };
 }
 
-export function transportItem(request: PendingRequest, failure: { errorText?: string; canceled?: boolean; blockedReason?: string }, resourceType: string | undefined, id: string, startedAt: string, now: number): NetworkItem | null {
+export function transportItem(request: PendingRequest, failure: { errorText?: string; canceled?: boolean; blockedReason?: string }, resourceType: string | undefined, id: string, startedAt: string, now: number, addresses?: SanitizeOptions): NetworkItem | null {
   if (failure.canceled) return null;
   const error = plain([failure.errorText, failure.blockedReason && `blocked: ${failure.blockedReason}`].filter(Boolean).join(' ') || 'network error', 200);
-  return { id, kind: 'transport', method: request.method, url: sanitizeUrl(request.url).url, error, ...(resourceType ? { resourceType: plain(resourceType, 40) } : {}), ...clock(startedAt, now) };
+  return { id, kind: 'transport', method: request.method, url: sanitizeUrl(request.url, addresses).url, error, ...(resourceType ? { resourceType: plain(resourceType, 40) } : {}), ...clock(startedAt, now) };
 }
 
 export const normalizeMethod = (method: unknown) => typeof method === 'string' && /^[A-Za-z]{1,16}$/.test(method) ? method.toUpperCase() : 'GET';

@@ -61,6 +61,13 @@ async function registerScript(active: ActiveRecording, paused: boolean) {
   active.scriptId = identifier;
 }
 
+type History = { currentIndex: number; entries: { id: number; url: string; transitionType: string }[] };
+const navigationHistory = (tabId: number) => send<History>(tabId, 'Page.getNavigationHistory').catch(() => undefined);
+const lastEntryId = (history: History | undefined, seen = 0) => Math.max(seen, ...(history?.entries ?? []).map(entry => entry.id));
+
+/** While typed text is not recorded, addresses lose their query values and fragment: pages put typed text there. */
+const addressPolicy = (active: ActiveRecording) => ({ hideValues: !active.recordValues });
+
 async function setBadge(tabId: number, state: 'recording' | 'paused' | null) {
   await chrome.action.setBadgeText({ tabId, text: state === 'recording' ? 'REC' : state === 'paused' ? 'II' : '' }).catch(() => undefined);
   if (state) await chrome.action.setBadgeBackgroundColor({ tabId, color: state === 'recording' ? '#dc2626' : '#d97706' }).catch(() => undefined);
@@ -131,7 +138,8 @@ export function start(tabId: number, recordValues: boolean) {
       const active: ActiveRecording = {
         sessionId, tabId, origin, token, bindingName: `__bugreel_${randomToken()}`, worldName: `bugreel-${sessionId}`,
         mainFrameId: frameTree.frame.id, status: 'recording', recordValues, startedAt, lastInteractionAt: 0,
-        lastUrl: startUrl, lastUrlDigest: digest, lastRecordedUrlDigest: digest, contexts: {},
+        lastUrl: startUrl, lastUrlDigest: digest, lastRecordedUrlDigest: digest, openedUrlDigests: [digest],
+        lastHistoryEntryId: lastEntryId(await navigationHistory(tabId)), contexts: {},
       };
       const session: SessionRecord = {
         id: sessionId, status: 'recording', startedAt, updatedAt: startedAt, tabId, startUrl, origin, recordValues,
@@ -365,7 +373,7 @@ async function onBinding(active: ActiveRecording, params: Params) {
   if (!capturing(active)) return;
   if (parsed.kind === 'unsupported') {
     const elapsed = Math.max(0, parsed.ts - Date.parse(active.startedAt));
-    const result = await storeEvidence(active, { sessionId: active.sessionId, id: crypto.randomUUID(), kind: 'unsupported', item: { id: crypto.randomUUID(), reason: parsed.reason, description: parsed.description, timestamp: new Date(Date.parse(active.startedAt) + elapsed).toISOString(), elapsedMs: elapsed, url: sanitizeUrl(parsed.url).url } });
+    const result = await storeEvidence(active, { sessionId: active.sessionId, id: crypto.randomUUID(), kind: 'unsupported', item: { id: crypto.randomUUID(), reason: parsed.reason, description: parsed.description, timestamp: new Date(Date.parse(active.startedAt) + elapsed).toISOString(), elapsedMs: elapsed, url: sanitizeUrl(parsed.url, addressPolicy(active)).url } });
     if (!result) return; // A failed append already interrupted and detached this recording.
     active.lastInteractionAt = now;
     await saveActive(active);
@@ -375,7 +383,7 @@ async function onBinding(active: ActiveRecording, params: Params) {
     await storeEvidence(active, { sessionId: active.sessionId, id: crypto.randomUUID(), kind: 'unsupported', item: { id: crypto.randomUUID(), reason: 'no-selector', description: 'An element identifier looked like personal or secret data and was not recorded', ...clockFor(active, parsed.ts) } });
     return;
   }
-  await storeInteraction(active, interactionEvent(parsed, crypto.randomUUID(), 0, active.startedAt));
+  await storeInteraction(active, interactionEvent(parsed, crypto.randomUUID(), 0, active.startedAt, addressPolicy(active)));
 }
 
 const clockFor = (active: ActiveRecording, ts: number) => {
@@ -384,6 +392,21 @@ const clockFor = (active: ActiveRecording, ts: number) => {
 };
 
 const TYPED = ['typed', 'address_bar', 'auto_bookmark', 'generated', 'keyword', 'keyword_generated', 'auto_toplevel'];
+
+const MAX_OPENED_URLS = 100;
+
+/**
+ * Whether the user, not the page, chose this address. Yes for a new history entry that Chrome attributes to the address
+ * bar or a bookmark, and for a reload or Back/Forward to an address already known to be opened by the user. History
+ * entries keep their first transition type even after the page rewrites their URL, so the type alone proves nothing.
+ * Everything else, including anything uncertain, counts as the page's.
+ */
+function openedByUser(active: ActiveRecording, url: string, digest: string, history: History | undefined) {
+  const entry = history?.entries[history.currentIndex];
+  if (!entry || entry.url !== url) return false; // the tab has already moved on
+  const revisit = entry.id <= active.lastHistoryEntryId || digest === active.lastUrlDigest;
+  return revisit ? active.openedUrlDigests.includes(digest) : TYPED.includes(entry.transitionType);
+}
 
 async function onNavigation(active: ActiveRecording, url: string, sameDocument: boolean) {
   if (active.status === 'stopping') return;
@@ -394,18 +417,18 @@ async function onNavigation(active: ActiveRecording, url: string, sameDocument: 
     return;
   }
   // The raw URL from the CDP event is transient; only its sanitized form and a salted digest are retained.
-  const sanitized = sanitizeUrl(url).url;
+  const digest = await urlDigest(active, url);
+  const history = sameDocument ? undefined : await navigationHistory(active.tabId);
+  const opened = openedByUser(active, url, digest, history);
+  if (opened && !active.openedUrlDigests.includes(digest)) active.openedUrlDigests = [...active.openedUrlDigests, digest].slice(-MAX_OPENED_URLS);
+  active.lastHistoryEntryId = lastEntryId(history, active.lastHistoryEntryId);
+  const sanitized = sanitizeUrl(url, opened ? {} : addressPolicy(active)).url;
   active.lastUrl = sanitized;
-  active.lastUrlDigest = await urlDigest(active, url);
+  active.lastUrlDigest = digest;
   if (active.status === 'paused') { await saveActive(active); return; }
-  let reload = false;
-  let typed = false;
-  if (!sameDocument) {
-    const history = await send<{ currentIndex: number; entries: { url: string; transitionType: string }[] }>(active.tabId, 'Page.getNavigationHistory').catch(() => undefined);
-    const transition = history?.entries[history.currentIndex]?.transitionType;
-    reload = transition === 'reload';
-    typed = !!transition && TYPED.includes(transition);
-  }
+  const transition = history?.entries[history.currentIndex]?.transitionType;
+  const reload = transition === 'reload';
+  const typed = !!transition && TYPED.includes(transition);
   const now = Date.now();
   await storeInteraction(active, {
     id: crypto.randomUUID(), sequence: 0, type: 'navigation', ...clockFor(active, now), url: sanitized,
@@ -452,7 +475,7 @@ async function onCdpEvent(source: chrome.debugger.Debuggee, method: string, para
       if (!capturing(active) || ownContext(active, params.executionContextId) || beforeStart(active, params.timestamp)) return;
       if (params.type !== 'error' && params.type !== 'assert') return;
       if (!contextInMainFrame(active, params.executionContextId)) return countOutOfScope(active);
-      const item = consoleItem(params, crypto.randomUUID(), active.startedAt, now);
+      const item = consoleItem(params, crypto.randomUUID(), active.startedAt, now, addressPolicy(active));
       if (item) await storeEvidence(active, { sessionId: active.sessionId, id: item.id, kind: 'console', item });
       return;
     }
@@ -460,7 +483,7 @@ async function onCdpEvent(source: chrome.debugger.Debuggee, method: string, para
       const details = params.exceptionDetails;
       if (!capturing(active) || !details || ownContext(active, details.executionContextId) || beforeStart(active, params.timestamp)) return;
       if (!contextInMainFrame(active, details.executionContextId)) return countOutOfScope(active);
-      const item = exceptionItem(details, crypto.randomUUID(), active.startedAt, now);
+      const item = exceptionItem(details, crypto.randomUUID(), active.startedAt, now, addressPolicy(active));
       await storeEvidence(active, { sessionId: active.sessionId, id: item.id, kind: 'console', item });
       return;
     }
@@ -476,7 +499,7 @@ async function onCdpEvent(source: chrome.debugger.Debuggee, method: string, para
     case 'Network.responseReceived': {
       const request = pendingRequests.get(params.requestId);
       if (!request || !capturing(active)) return;
-      const item = httpItem({ ...request, url: params.response?.url || request.url }, params.response ?? {}, params.type, crypto.randomUUID(), active.startedAt, now);
+      const item = httpItem({ ...request, url: params.response?.url || request.url }, params.response ?? {}, params.type, crypto.randomUUID(), active.startedAt, now, addressPolicy(active));
       if (item) await storeEvidence(active, { sessionId: active.sessionId, id: item.id, kind: 'network', item });
       return;
     }
@@ -484,7 +507,7 @@ async function onCdpEvent(source: chrome.debugger.Debuggee, method: string, para
       const request = pendingRequests.get(params.requestId);
       pendingRequests.delete(params.requestId);
       if (!request || !capturing(active)) return;
-      const item = transportItem(request, params, params.type, crypto.randomUUID(), active.startedAt, now);
+      const item = transportItem(request, params, params.type, crypto.randomUUID(), active.startedAt, now, addressPolicy(active));
       if (item) await storeEvidence(active, { sessionId: active.sessionId, id: item.id, kind: 'network', item });
       return;
     }

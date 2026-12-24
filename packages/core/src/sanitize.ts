@@ -5,10 +5,13 @@ export const REDACTED = 'REDACTED';
 export const MAX_URL_LENGTH = 2048;
 export const MAX_MESSAGE_LENGTH = 1000;
 
-const SENSITIVE_KEY = /pass|pwd|secret|token|auth|session|sessid|^sid$|key|sig|signature|code|otp|jwt|bearer|credential|email|e-mail|mail|phone|mobile|ssn|card|cvv|cvc|iban|account|nonce|ticket|hash|state|saml|assertion|user(name)?$|login|name$/i;
+const SENSITIVE_KEY = /pass|pwd|secret|token|auth|session|sessid|^sid$|key|sig|signature|code|otp|jwt|bearer|credential|email|e-mail|mail|phone|mobile|ssn|card|cvv|cvc|iban|account|nonce|ticket|hash|state|saml|assertion|user(name)?$|login|name$|expir(y|es|ation)|exp.?(month|year|date)|birth|salary|(^|[^a-z])(tel|pin|dob)(?![a-z])/i;
 const JWT = /^eyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** `hideValues` replaces every query value and the whole fragment; parameter names stay. Off unless the caller asks for it. */
+export type SanitizeOptions = { hideValues?: boolean };
 
 function decode(value: string) {
   try { return decodeURIComponent(value.replace(/\+/g, ' ')); } catch { return value; }
@@ -31,7 +34,7 @@ function sanitizeSegment(segment: string) {
   return segment;
 }
 
-function sanitizeParams(params: string) {
+function sanitizeParams(params: string, hideValues = false) {
   let changed = false;
   const result = params.split('&').map(pair => {
     if (!pair) return pair;
@@ -39,10 +42,11 @@ function sanitizeParams(params: string) {
     const key = index === -1 ? pair : pair.slice(0, index);
     const value = index === -1 ? '' : pair.slice(index + 1);
     if (index === -1) {
-      if (looksSecret(key)) { changed = true; return REDACTED; }
+      // Without "=" this may be a value on its own ("?text", or the rest of an unescaped "a&b").
+      if (hideValues || looksSecret(key)) { changed = true; return REDACTED; }
       return pair;
     }
-    if (value && (SENSITIVE_KEY.test(decode(key)) || looksSecret(value))) { changed = true; return `${key}=${REDACTED}`; }
+    if (value && (hideValues || SENSITIVE_KEY.test(decode(key)) || looksSecret(value))) { changed = true; return `${key}=${REDACTED}`; }
     return pair;
   }).join('&');
   return { value: result, changed };
@@ -61,7 +65,7 @@ function sanitizePath(path: string) {
 export type SanitizedUrl = { url: string; redacted: boolean };
 
 /** Removes credentials and conservatively redacts sensitive path segments, query values, and fragments. */
-export function sanitizeUrl(input: string): SanitizedUrl {
+export function sanitizeUrl(input: string, { hideValues }: SanitizeOptions = {}): SanitizedUrl {
   let url: URL;
   try { url = new URL(input); } catch { return { url: '[invalid URL omitted]', redacted: true }; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return { url: `${url.protocol}[omitted]`, redacted: true };
@@ -70,14 +74,17 @@ export function sanitizeUrl(input: string): SanitizedUrl {
   redacted ||= path.changed;
   let search = '';
   if (url.search.length > 1) {
-    const query = sanitizeParams(url.search.slice(1));
+    const query = sanitizeParams(url.search.slice(1), hideValues);
     redacted ||= query.changed;
     search = `?${query.value}`;
   }
   let hash = '';
   const fragment = url.hash.slice(1);
   if (fragment) {
-    if (/^!?\//.test(fragment)) {
+    if (hideValues) {
+      redacted = true;
+      hash = `#${REDACTED}`;
+    } else if (/^!?\//.test(fragment)) {
       const [routePath, routeQuery] = [fragment.split('?')[0], fragment.includes('?') ? fragment.slice(fragment.indexOf('?') + 1) : undefined];
       const route = sanitizePath(routePath);
       const query = routeQuery === undefined ? undefined : sanitizeParams(routeQuery);
@@ -106,11 +113,13 @@ const TEXT_RULES: [RegExp, string | ((...match: string[]) => string)][] = [
   [/\b(?=[A-Za-z0-9_\-+]*\d)(?=[A-Za-z0-9_\-+]*[A-Za-z])[A-Za-z0-9_\-+]{32,}={0,2}/g, '[REDACTED:token]'],
 ];
 const URL_IN_TEXT = /(\bhttps?:\/\/[^\s"'<>`)\]]+)/g;
+// encodeURIComponent leaves ' and ) as they are, so a value to be hidden may continue after them.
+const URL_WITH_WHOLE_QUERY = /(\bhttps?:\/\/[^\s"'<>`)\]?#]+(?:[?#][^\s"<>`]*)?)/g;
 
 /** Bounded, conservatively redacted text for console messages, exceptions, and labels. */
-export function redactText(input: unknown, max = MAX_MESSAGE_LENGTH) {
-  let text = String(input ?? '').slice(0, max * 4).split(URL_IN_TEXT).map((part, index) => {
-    if (index % 2 === 1) return sanitizeUrl(part).url;
+export function redactText(input: unknown, max = MAX_MESSAGE_LENGTH, options: SanitizeOptions = {}) {
+  let text = String(input ?? '').slice(0, max * 4).split(options.hideValues ? URL_WITH_WHOLE_QUERY : URL_IN_TEXT).map((part, index) => {
+    if (index % 2 === 1) return sanitizeUrl(part, options).url;
     for (const [pattern, replacement] of TEXT_RULES) part = part.replace(pattern, replacement as never);
     return part;
   }).join('');

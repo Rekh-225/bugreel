@@ -123,3 +123,17 @@ test('field names and labels that suggest a secret or contact detail are sensiti
     'Hotel', 'Intel model', 'Telescope', 'Automobile make', 'Headphones', 'Microphone', 'Phonetic spelling', 'Voicemail greeting', 'The mailing list', 'Female', 'Card title', 'Experience', 'Export name', 'Shipping method', 'Quantity',
   ]) expect(looksSensitive(text), text).toBe(false);
 });
+
+test('evidence addresses, script locations, and addresses in messages lose their values when asked to', () => {
+  const startedAt = '2026-09-01T10:00:00.000Z', now = Date.parse(startedAt) + 10, url = 'https://shop.example/find?q=zebra#zebra', hidden = 'https://shop.example/find?q=REDACTED#REDACTED';
+  const stackTrace = { callFrames: [{ functionName: 'find', url, lineNumber: 0, columnNumber: 0 }] };
+  const items = (addresses?: { hideValues: boolean }) => [
+    consoleItem({ type: 'error', args: [{ type: 'string', value: `No data from ${url}` }], stackTrace }, 'c', startedAt, now, addresses),
+    exceptionItem({ exception: { type: 'object', subtype: 'error', description: `Error: ${url}` }, stackTrace }, 'e', startedAt, now, addresses),
+    httpItem({ method: 'GET', url }, { status: 500 }, 'Fetch', 'h', startedAt, now, addresses),
+    transportItem({ method: 'GET', url }, { errorText: 'net::ERR_FAILED' }, 'Fetch', 't', startedAt, now, addresses),
+  ];
+  expect(JSON.stringify(items({ hideValues: true }))).not.toContain('zebra');
+  expect(items({ hideValues: true })).toEqual(JSON.parse(JSON.stringify(items()).replaceAll(url, hidden)));
+  expect(items({ hideValues: false })).toEqual(items());
+});

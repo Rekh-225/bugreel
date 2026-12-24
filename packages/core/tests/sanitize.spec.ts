@@ -45,3 +45,28 @@ test('redacted text is bounded and control characters are removed', () => {
   expect(redactText('x'.repeat(5000), 100)).toHaveLength(100);
   expect(redactText('a\u0000b\u001bc')).toBe('a b c');
 });
+
+test('parameters named after contact, code, expiry, birth, or salary details are redacted; similar words are not', () => {
+  expect(sanitizeUrl('https://shop.example/a?tel=1&home_tel=2&pin=3&expiry=4&exp_month=5&birthday=6&dob=7&salary=8').url)
+    .toBe('https://shop.example/a?tel=REDACTED&home_tel=REDACTED&pin=REDACTED&expiry=REDACTED&exp_month=REDACTED&birthday=REDACTED&dob=REDACTED&salary=REDACTED');
+  expect(sanitizeUrl('https://shop.example/a?hotel=1&spinner=2&pinned=3&export=4&experiment=5').redacted).toBe(false);
+});
+
+test('hideValues hides every query value and the fragment, keeps names, order, and path, and is off by default', () => {
+  const hide = (url: string) => sanitizeUrl(url, { hideValues: true });
+  expect(hide('https://shop.example/results?q=john+doe&page=2&empty=&q=x=y#top')).toEqual({ url: 'https://shop.example/results?q=REDACTED&page=REDACTED&empty=&q=REDACTED#REDACTED', redacted: true });
+  expect(hide('https://shop.example/results?tom&q=a&jerry').url).toBe('https://shop.example/results?REDACTED&q=REDACTED&REDACTED');
+  for (const fragment of ['/find/john?tab=1', '!/find', 'q=john', 'john']) expect(hide(`https://shop.example/#${fragment}`).url).toBe('https://shop.example/#REDACTED');
+  expect(hide('https://shop.example/find/john')).toEqual({ url: 'https://shop.example/find/john', redacted: false });
+  for (const url of ['https://shop.example/results?q=john+doe&flag#/find/john?tab=1', 'https://shop.example/a?token=abc&b=2#q=x', 'https://shop.example/#top']) {
+    expect(sanitizeUrl(url, {})).toEqual(sanitizeUrl(url));
+    expect(sanitizeUrl(url, { hideValues: false })).toEqual(sanitizeUrl(url));
+  }
+  expect(sanitizeUrl('https://shop.example/results?q=john+doe&flag#/find/john?tab=1')).toEqual({ url: 'https://shop.example/results?q=john+doe&flag#/find/john?tab=1', redacted: false });
+});
+
+test('hideValues applies to addresses inside text, up to the end of the query', () => {
+  const text = "Failed (https://shop.example/find?q=john%20o'hara) for 'https://shop.example/app.js' at https://shop.example/a(b?";
+  expect(redactText(text, undefined, { hideValues: true })).toBe("Failed (https://shop.example/find?q=REDACTED for 'https://shop.example/app.js' at https://shop.example/a(b");
+  expect(redactText(text)).toBe("Failed (https://shop.example/find?q=john%20o'hara) for 'https://shop.example/app.js' at https://shop.example/a(b");
+});

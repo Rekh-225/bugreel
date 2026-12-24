@@ -84,7 +84,7 @@ const urlDigest = async (active: Pick<ActiveRecording, 'token'>, url: string) =>
 
 export async function getActiveSummary(): Promise<ActiveSummary> {
   const active = await loadActive();
-  return active ? { sessionId: active.sessionId, tabId: active.tabId, origin: active.origin, status: active.status, startedAt: active.startedAt } : null;
+  return active ? { sessionId: active.sessionId, tabId: active.tabId, origin: active.origin, status: active.status, sourcePaused: active.sourcePaused === true, startedAt: active.startedAt } : null;
 }
 
 export async function describeTab(tabId: number): Promise<TabDescription> {
@@ -220,6 +220,8 @@ export async function pause() {
     assertCommand('pause', current);
     const now = new Date().toISOString();
     current!.status = 'paused';
+    // Not confirmed until the page script acknowledges (onBinding 'state'); a slow or hung page may still read values.
+    current!.sourcePaused = false;
     await registerScript(current!, true).catch(() => undefined);
     await saveActive(current);
     await updateSession(current!.sessionId, session => {
@@ -355,6 +357,11 @@ async function onBinding(active: ActiveRecording, params: Params) {
     if (!active.contextDoc) active.contextDoc = parsed.doc;
     else if (active.contextDoc !== parsed.doc) return;
   } else if (active.previousContextDoc && active.previousContextDoc !== parsed.doc) return;
+  if (parsed.kind === 'state') {
+    // Only the current document's confirmation describes what the page is doing now.
+    if (current && active.status !== 'stopping') { active.sourcePaused = parsed.paused; await saveActive(active); }
+    return;
+  }
   if (!capturing(active)) return;
   if (parsed.kind === 'unsupported') {
     const elapsed = Math.max(0, parsed.ts - Date.parse(active.startedAt));
@@ -381,7 +388,8 @@ const TYPED = ['typed', 'address_bar', 'auto_bookmark', 'generated', 'keyword', 
 async function onNavigation(active: ActiveRecording, url: string, sameDocument: boolean) {
   if (active.status === 'stopping') return;
   if (originOf(url) !== active.origin) {
-    const destination = originOf(url);
+    // Nothing is captured while paused, including where the tab went; the reason alone ends the recording.
+    const destination = active.status === 'paused' ? null : originOf(url);
     await interrupt(active, 'cross-origin-navigation', true, destination ? `Destination: ${destination}.` : undefined);
     return;
   }

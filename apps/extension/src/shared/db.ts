@@ -86,7 +86,12 @@ export const getEvents = (sessionId: string) => transaction(['events'], 'readonl
   .then(records => records.sort((a, b) => (a.key ?? 0) - (b.key ?? 0)));
 
 export const getReview = (sessionId: string) => transaction(['reviews'], 'readonly', tx => request<ReviewRecord | undefined>(tx.objectStore('reviews').get(sessionId)));
-export const putReview = (review: ReviewRecord) => transaction(['reviews'], 'readwrite', tx => { tx.objectStore('reviews').put(review); });
+/** Saves review text only while its session exists, so a delayed save after deletion cannot recreate an orphan. Resolves false if skipped. */
+export const putReview = (review: ReviewRecord) => transaction(['sessions', 'reviews'], 'readwrite', async tx => {
+  if (await request(tx.objectStore('sessions').count(review.sessionId)) === 0) return false;
+  tx.objectStore('reviews').put(review);
+  return true;
+});
 
 export const getScreenshot = (sessionId: string) => transaction(['screenshots'], 'readonly', tx => request<ScreenshotRecord | undefined>(tx.objectStore('screenshots').get(sessionId)));
 export const putScreenshot = (shot: ScreenshotRecord) => transaction(['screenshots', 'sessions'], 'readwrite', async tx => {

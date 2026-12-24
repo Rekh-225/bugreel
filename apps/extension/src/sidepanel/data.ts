@@ -16,7 +16,7 @@ export async function readActive(): Promise<ActiveSummary> {
   const { active } = await chrome.storage.session.get('active');
   if (!active) return null;
   const value = active as NonNullable<ActiveSummary>;
-  return { sessionId: value.sessionId, tabId: value.tabId, origin: value.origin, status: value.status, startedAt: value.startedAt };
+  return { sessionId: value.sessionId, tabId: value.tabId, origin: value.origin, status: value.status, sourcePaused: value.sourcePaused === true, startedAt: value.startedAt };
 }
 
 export type SessionData = {
@@ -104,3 +104,36 @@ export function download(fileName: string, content: string | Blob, type = 'text/
 
 export const formatTime = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 export const formatElapsed = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}`;
+
+/** "Today, 7:41 PM", "Yesterday, 9:02 AM", or a short date for older sessions. */
+export function formatRelative(iso: string, now = new Date()) {
+  const date = new Date(iso);
+  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const days = Math.round((new Date(now.toDateString()).getTime() - new Date(date.toDateString()).getTime()) / 86_400_000);
+  if (days === 0) return `Today, ${time}`;
+  if (days === 1) return `Yesterday, ${time}`;
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) }) + `, ${time}`;
+}
+
+/** "42 s", "3 min 05 s", "1 h 02 min". */
+export function formatDuration(ms: number) {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ${String(seconds % 60).padStart(2, '0')} s`;
+  return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
+}
+
+/** Copies text to the clipboard from a user gesture in the panel. */
+export async function copyText(text: string) {
+  try { await navigator.clipboard.writeText(text); return; } catch { /* fall back below */ }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+  document.body.append(area);
+  area.select();
+  const ok = document.execCommand('copy');
+  area.remove();
+  if (!ok) throw new Error('Copying is not available here. Download the report instead.');
+}

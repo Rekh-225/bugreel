@@ -1,4 +1,4 @@
-import { activeState, expect, extensionIdOf, interactions, launchExtension, readDb, stopServiceWorker, tabIdFor, test, waitForEvents } from './fixtures/extension';
+import { activeState, expect, extensionIdOf, interactions, launchExtension, readDb, sendToWorker, stopServiceWorker, tabIdFor, test, waitForEvents } from './fixtures/extension';
 import { downloadText, skipOnboarding, startRecording, stopRecording } from './fixtures/panel';
 
 test('pause excludes actions, records an explicit gap, and makes the draft incomplete', async ({ panel, site }) => {
@@ -144,6 +144,19 @@ test('cross-origin navigation stops capture and marks the session interrupted', 
   expect(json.session.status).toBe('interrupted');
 });
 
+test('leaving the site while paused interrupts the recording without storing where the tab went', async ({ panel, site, server }) => {
+  await skipOnboarding(panel);
+  await startRecording(panel);
+  await panel.getByTestId('pause').click();
+  await expect(panel.getByTestId('recording-status')).toHaveText('Paused');
+  await site.getByRole('link', { name: 'Leave site' }).click();
+  await site.waitForURL(`${server.otherOrigin}/second.html`);
+  await expect(panel.getByTestId('interruption')).toContainText('navigated to a different site');
+  const db = await readDb(panel);
+  expect(db.sessions[0]).toMatchObject({ status: 'interrupted', interruption: { reason: 'cross-origin-navigation' } });
+  expect(JSON.stringify(db)).not.toContain(server.otherOrigin);
+});
+
 test('closing the recorded tab interrupts the session and opens its review', async ({ context, panel, server }) => {
   await skipOnboarding(panel);
   const extra = await context.newPage();
@@ -208,6 +221,34 @@ test('a session cut off without a detach event is repaired on startup and not re
   expect(db.events.filter(event => event.kind === 'network')).toHaveLength(1);
   await panel.getByTestId('open-session').click();
   await expect(panel.getByTestId('interruption')).toContainText('does not resume recordings automatically');
+});
+
+test('a debounced review save that runs after its session was deleted recreates no session, review, event, or screenshot record', async ({ context, extensionId, panel, site }) => {
+  await skipOnboarding(panel);
+  await startRecording(panel);
+  const sessionId = (await activeState(panel))!.sessionId;
+  await site.getByTestId('checkout').click();
+  await panel.getByTestId('capture-screenshot').click();
+  await expect(panel.getByTestId('screenshot-preview')).toBeVisible();
+  await stopRecording(panel);
+
+  // Hold the review's 300 ms save timer with a fake clock, delete the session elsewhere, then let the save run.
+  await panel.clock.install();
+  await panel.getByTestId('title').fill('Typed just before deletion');
+  await expect(panel.getByText('Saving…')).toBeVisible();
+  const other = await context.newPage();
+  await other.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+  await sendToWorker(other, { type: 'deleteSession', sessionId });
+  const before = await readDb(other);
+  expect(before.sessions.map(session => session.id)).not.toContain(sessionId);
+  await panel.clock.runFor(1000);
+  await expect(panel.getByText('Saved locally.')).toBeVisible();   // the delayed save has completed
+
+  const after = await readDb(other);
+  expect(after.sessions.filter(session => session.id === sessionId)).toEqual([]);
+  expect(after.reviews.filter(review => review.sessionId === sessionId)).toEqual([]);
+  expect(after.events.filter(event => event.sessionId === sessionId)).toEqual([]);
+  expect(after.screenshots.filter(shot => shot.sessionId === sessionId)).toEqual([]);
 });
 
 test('deleting a session removes its steps, evidence, review, and screenshot', async ({ panel, site }) => {

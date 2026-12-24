@@ -22,6 +22,26 @@ test('payloads are validated: session identity, origin, structure, and size', ()
   expect(parsePayload(42, identity)).toBeNull();
 });
 
+test('capture-state acknowledgements carry only a boolean and the same session identity', () => {
+  expect(parsePayload(json({ ...base, kind: 'state', paused: true }), identity)).toEqual({ kind: 'state', doc: 'd-1', ts: base.ts, url: base.url, paused: true });
+  for (const bad of [{ ...base, kind: 'state' }, { ...base, kind: 'state', paused: 'yes' }, { ...base, kind: 'state', paused: true, token: 'wrong' }, { ...base, kind: 'state', paused: true, url: 'https://evil.example/' }]) {
+    expect(parsePayload(json(bad), identity), json(bad)).toBeNull();
+  }
+});
+
+test('exceptions are stored as Chrome reports them: V8 error header, or the thrown value for non-Error throws', () => {
+  const now = Date.parse('2026-09-01T10:00:01.000Z');
+  const startedAt = '2026-09-01T10:00:00.000Z';
+  // Shapes observed from Runtime.exceptionThrown in Chromium 153.
+  const cases: [Record<string, unknown>, string][] = [
+    [{ type: 'object', subtype: 'error', className: 'TypeError', description: "TypeError: Cannot read properties of null (reading 'cart')\n    at x (https://shop.example/app.js:1:1)" }, "TypeError: Cannot read properties of null (reading 'cart')"],
+    [{ type: 'object', subtype: 'error', className: 'CheckoutError', description: 'CheckoutError: Custom failure\n    at y' }, 'CheckoutError: Custom failure'],
+    [{ type: 'string', value: 'String thrown while rendering cart' }, 'String thrown while rendering cart'],
+    [{ type: 'object', className: 'Object', description: 'Object' }, 'Object'],
+  ];
+  for (const [exception, message] of cases) expect(exceptionItem({ text: 'Uncaught', exception }, 'e', startedAt, now).message).toBe(message);
+});
+
 test('typed values are dropped by the worker unless the session records values; sensitive omissions are preserved', () => {
   const typed = { ...base, kind: 'interaction', type: 'input', selector: click.selector, element: { tag: 'input' }, value: 'SAVE20' };
   expect(parsePayload(json(typed), identity)).toMatchObject({ valueOmitted: 'not-recorded' });

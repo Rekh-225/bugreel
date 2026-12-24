@@ -18,7 +18,8 @@ export function originOf(url: string) {
 export type PayloadIdentity = { sessionId: string; token: string; origin: string; recordValues: boolean };
 export type ParsedPayload =
   | { kind: 'interaction'; doc: string; ts: number; url: string; type: typeof INTERACTION_TYPES[number]; selector: Selector; element: ElementInfo; value?: string; valueOmitted?: ValueOmission; viaClick?: boolean }
-  | { kind: 'unsupported'; doc: string; ts: number; url: string; reason: UnsupportedReason; description: string };
+  | { kind: 'unsupported'; doc: string; ts: number; url: string; reason: UnsupportedReason; description: string }
+  | { kind: 'state'; doc: string; ts: number; url: string; paused: boolean };
 
 function parseSelector(value: unknown): Selector | null {
   if (!isObject(value)) return null;
@@ -55,6 +56,7 @@ export function parsePayload(raw: unknown, identity: PayloadIdentity): ParsedPay
   const { doc, seq, ts, url, kind } = payload;
   if (typeof doc !== 'string' || !doc || doc.length > 64 || typeof seq !== 'number' || !Number.isInteger(seq) || seq < 0) return null;
   if (typeof ts !== 'number' || !Number.isFinite(ts) || typeof url !== 'string' || url.length > 8192 || originOf(url) !== identity.origin) return null;
+  if (kind === 'state') return typeof payload.paused === 'boolean' ? { kind, doc, ts, url, paused: payload.paused } : null;
   if (kind === 'unsupported') {
     if (!(UNSUPPORTED_REASONS as readonly unknown[]).includes(payload.reason) || typeof payload.description !== 'string' || !payload.description) return null;
     return { kind, doc, ts, url, reason: payload.reason as UnsupportedReason, description: redactText(plain(payload.description, 250), 250) };

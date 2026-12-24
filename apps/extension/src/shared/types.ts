@@ -62,6 +62,9 @@ export type ActiveRecording = {
   previousContextDoc?: string;
   contextSwitchedAt?: number;
   status: 'recording' | 'paused' | 'stopping';
+  /** The capture state the current document's script last confirmed. `status` is what the worker accepts; the panel
+   *  only reports Paused once the page has confirmed it, because until then the page script may still read values. */
+  sourcePaused?: boolean;
   recordValues: boolean;
   startedAt: string;
   lastInteractionAt: number;
@@ -87,5 +90,5 @@ export type PanelRequest =
   | { type: 'describeTab'; tabId: number };
 
 export type TabDescription = { tabId: number; url: string | null; title: string | null; supported: boolean; reason?: string };
-export type ActiveSummary = { sessionId: string; tabId: number; origin: string; status: ActiveRecording['status']; startedAt: string } | null;
+export type ActiveSummary = { sessionId: string; tabId: number; origin: string; status: ActiveRecording['status']; sourcePaused: boolean; startedAt: string } | null;
 export type PanelResponse<T = unknown> = { ok: true; value: T } | { ok: false; error: string };

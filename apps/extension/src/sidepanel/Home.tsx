@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { listSessions } from '../shared/db';
 import { MAX_SESSIONS } from '../shared/limits';
 import type { SessionRecord, TabDescription } from '../shared/types';
-import { formatTime, request } from './data';
-import { ConfirmButton, StatusBadge } from './ui';
+import { formatDuration, formatRelative, request } from './data';
+import { ConfirmButton, Icon, Notice, Section, StatusBadge, plural } from './ui';
+
+const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url; } };
 
 export function Home({ target, onOpen }: { target: TabDescription | null; onOpen: (id: string) => void }) {
   const [recordValues, setRecordValues] = useState(false);
@@ -28,46 +30,67 @@ export function Home({ target, onOpen }: { target: TabDescription | null; onOpen
 
   const full = (sessions?.length ?? 0) >= MAX_SESSIONS;
   return (
-    <>
-      <section className="card" aria-labelledby="target-heading">
-        <h2 id="target-heading">Record this tab</h2>
+    <div className="stack">
+      <Section id="target" title="Record this tab">
         {target?.url ? (
           <div className="target" data-testid="target">
-            <strong>{target.title || 'Untitled page'}</strong>
-            <span className="url">{target.url}</span>
+            <span className="target-icon"><Icon name="globe" size={18} /></span>
+            <span className="target-text">
+              <strong className="ellipsis" title={target.title || undefined}>{target.title || 'Untitled page'}</strong>
+              <span className="url ellipsis" title={target.url}>{target.url}</span>
+            </span>
           </div>
-        ) : <p className="muted">No recordable tab selected.</p>}
-        {target && !target.supported && <p className="notice warn" data-testid="unsupported-reason">{target.reason}</p>}
-        <label className="check">
-          <input type="checkbox" checked={recordValues} onChange={event => setRecordValues(event.target.checked)} data-testid="record-values" />
-          <span>Record typed text for this session<small>Only fields not identified as sensitive. Passwords, emails, phone numbers, and payment fields are always omitted. Off by default.</small></span>
-        </label>
-        <button className="primary" data-testid="start" disabled={!target?.supported || starting || full} onClick={start}>{starting ? 'Starting…' : 'Start recording'}</button>
-        {full && <p className="notice warn">BugReel keeps at most {MAX_SESSIONS} sessions. Delete old sessions to record a new one.</p>}
-        {error && <p className="notice error" role="alert" data-testid="error">{error}</p>}
-        <p className="muted small">Reproduce the bug in the tab, then return here to stop. Chrome will show a “started debugging this browser” banner while recording.</p>
-      </section>
+        ) : <p className="muted">No recordable tab selected. Switch to the tab with the bug.</p>}
+        {target && !target.supported && <Notice tone="warn" testId="unsupported-reason">{target.reason}</Notice>}
 
-      <section className="card" aria-labelledby="history-heading">
-        <h2 id="history-heading">Session history</h2>
-        {sessions === null ? <p className="muted">Loading…</p> : sessions.length === 0 ? <p className="muted" data-testid="empty-history">No sessions yet.</p> : (
+        <label className="switch-row">
+          <input type="checkbox" role="switch" className="switch" checked={recordValues} onChange={event => setRecordValues(event.target.checked)} data-testid="record-values" />
+          <span>
+            <span className="switch-title">Record typed text for this session</span>
+            <small>Only fields not identified as sensitive. Passwords, emails, phone numbers, and payment fields are always omitted. Off by default.</small>
+          </span>
+        </label>
+
+        <button className="primary lg block" data-testid="start" disabled={!target?.supported || starting || full} onClick={start}>
+          <Icon name="record" />{starting ? 'Starting…' : 'Start recording'}
+        </button>
+        {full && <Notice tone="warn">BugReel keeps at most {MAX_SESSIONS} sessions. Delete old sessions to record a new one.</Notice>}
+        {error && <Notice tone="error" role="alert" testId="error">{error}</Notice>}
+        <p className="hint"><Icon name="info" size={14} />Reproduce the bug in the tab, then come back here to stop. Chrome shows a “started debugging this browser” banner while recording.</p>
+      </Section>
+
+      <Section id="history" title="Session history" aside={sessions?.length ? <span className="count">{sessions.length} / {MAX_SESSIONS}</span> : undefined}>
+        {sessions === null ? <p className="muted">Loading…</p> : sessions.length === 0 ? (
+          <div className="empty" data-testid="empty-history">
+            <span className="empty-icon"><Icon name="bug" size={22} /></span>
+            <strong>No sessions yet.</strong>
+            <span className="muted small">Recorded sessions appear here, ready to review and export.</span>
+          </div>
+        ) : (
           <ul className="history" data-testid="history">
-            {sessions.map(session => (
-              <li key={session.id} data-testid="history-item">
-                <div>
-                  <strong>{new URL(session.startUrl).host}</strong> <StatusBadge status={session.status} />
-                  <span className="muted small">{formatTime(session.startedAt)} · {session.counts.interactions} steps · {session.counts.console + session.counts.network} errors</span>
-                </div>
-                <div className="row">
-                  <button onClick={() => onOpen(session.id)} data-testid="open-session">Review</button>
-                  <ConfirmButton label="Delete" confirmLabel="Confirm delete" onConfirm={() => remove(session.id)} testId="delete-session" />
-                </div>
-              </li>
-            ))}
+            {sessions.map(session => {
+              const errors = session.counts.console + session.counts.network;
+              return (
+                <li key={session.id} data-testid="history-item">
+                  <button className="history-open" onClick={() => onOpen(session.id)} data-testid="open-session" aria-label={`Review the ${hostOf(session.startUrl)} session from ${formatRelative(session.startedAt)}`}>
+                    <span className="history-main">
+                      <span className="history-title"><strong className="ellipsis">{hostOf(session.startUrl)}</strong><StatusBadge status={session.status} /></span>
+                      <span className="muted small">
+                        {formatRelative(session.startedAt)}
+                        {session.stoppedAt && ` · ${formatDuration(Date.parse(session.stoppedAt) - Date.parse(session.startedAt))}`}
+                        {` · ${plural(session.counts.interactions, 'step')} · ${plural(errors, 'error')}`}
+                      </span>
+                    </span>
+                    <span className="history-cta"><span className="cta-text">Review</span><Icon name="chevron" size={14} /></span>
+                  </button>
+                  <ConfirmButton label="Delete" confirmLabel="Delete" onConfirm={() => remove(session.id)} testId="delete-session" compact accessibleLabel={`Delete the ${hostOf(session.startUrl)} session from ${formatRelative(session.startedAt)}`} />
+                </li>
+              );
+            })}
           </ul>
         )}
-        <p className="muted small">Sessions are stored only in this Chrome profile (up to {MAX_SESSIONS}). Deleting a session removes its steps, evidence, and screenshot.</p>
-      </section>
-    </>
+        <p className="hint"><Icon name="lock" size={14} /><span>Sessions are stored only in this Chrome profile (up to {MAX_SESSIONS}). Deleting a session removes its steps, evidence, and screenshot from BugReel. <span data-testid="downloads-note">Files you already exported stay in your downloads folder.</span></span></p>
+      </Section>
+    </div>
   );
 }

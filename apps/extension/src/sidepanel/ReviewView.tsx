@@ -1,17 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConsoleItem, NetworkItem } from '../../../../packages/core/src/index';
 import type { ReviewRecord } from '../shared/types';
-import { baseName, buildExport, download, formatElapsed, formatTime, loadSessionData, request, saveReview, type SessionData } from './data';
-import { ConfirmButton, StatusBadge, useObjectUrl } from './ui';
+import { baseName, buildExport, copyText, download, formatDuration, formatElapsed, formatTime, loadSessionData, request, saveReview, type SessionData } from './data';
+import { ConfirmButton, Icon, Notice, Section, StatusBadge, actionIcon, plural, useObjectUrl, useToast, type IconName } from './ui';
 
-type Evidence = (ConsoleItem | NetworkItem) & { label: string; detail: string };
+type Evidence = (ConsoleItem | NetworkItem) & { label: string; detail: string; icon: IconName };
 
 function describeEvidence(item: ConsoleItem | NetworkItem): Evidence {
-  if (item.kind === 'http') return { ...item, label: `${item.method} → HTTP ${item.status}${item.statusText ? ` ${item.statusText}` : ''}`, detail: item.url };
-  if (item.kind === 'transport') return { ...item, label: `${item.method} failed: ${item.error ?? 'network error'}`, detail: item.url };
+  if (item.kind === 'http') return { ...item, icon: 'network', label: `${item.method} → HTTP ${item.status}${item.statusText ? ` ${item.statusText}` : ''}`, detail: item.url };
+  if (item.kind === 'transport') return { ...item, icon: 'network', label: `${item.method} failed: ${item.error ?? 'network error'}`, detail: item.url };
   const consoleItem = item as ConsoleItem;
-  return { ...item, label: item.kind === 'exception' ? 'Uncaught exception' : consoleItem.consoleType === 'assert' ? 'Console assertion failure' : 'Console error', detail: consoleItem.message };
+  return { ...item, icon: item.kind === 'exception' ? 'zap' : 'terminal', label: item.kind === 'exception' ? 'Uncaught exception' : consoleItem.consoleType === 'assert' ? 'Console assertion failure' : 'Console error', detail: consoleItem.message };
 }
+
+const pathOf = (url: string) => { try { return new URL(url).pathname; } catch { return url; } };
+
+/** A factual one-line title derived from the selected failure signature (never claims a cause). */
+export function titleFor(item: Evidence | undefined) {
+  if (!item) return null;
+  const text = item.kind === 'http' ? `${item.method} ${pathOf(item.url)} returns HTTP ${item.status}`
+    : item.kind === 'transport' ? `${item.method} ${pathOf(item.url)} fails (${item.error ?? 'network error'})`
+      : item.kind === 'exception' ? `Uncaught ${(item as ConsoleItem).message.split('\n')[0]}`
+        : `Console ${(item as ConsoleItem).consoleType === 'assert' ? 'assertion' : 'error'}: ${(item as ConsoleItem).message.split('\n')[0]}`;
+  return text.length > 120 ? `${text.slice(0, 119)}…` : text;
+}
+
+type ExportKind = 'markdown' | 'json' | 'playwright' | 'screenshot';
 
 export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
   const [data, setData] = useState<SessionData | null | undefined>(undefined);
@@ -20,6 +34,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   const [saved, setSaved] = useState(true);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const screenshotUrl = useObjectUrl(data?.screenshot?.blob);
+  const toast = useToast();
 
   const reload = () => loadSessionData(sessionId).then(next => { setData(next ?? null); if (next) setReview(current => current ?? next.review); });
   useEffect(() => { void reload(); }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -47,8 +62,8 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
     try { return { value: buildExport(current), error: null }; } catch (cause) { return { value: null, error: cause instanceof Error ? cause.message : 'Export failed.' }; }
   }, [current]);
 
-  if (data === undefined || (data && !review)) return <p className="muted">Loading…</p>;
-  if (data === null || !review || !current) return <section className="card"><p>This session no longer exists.</p><button onClick={onClose}>Back</button></section>;
+  if (data === undefined || (data && !review)) return <p className="muted" aria-busy="true">Loading…</p>;
+  if (data === null || !review || !current) return <section className="card"><p>This session no longer exists.</p><button onClick={onClose}><Icon name="back" />Back</button></section>;
 
   const { session } = data;
   const evidence = [...data.network, ...data.console].sort((a, b) => a.elapsedMs - b.elapsedMs).map(describeEvidence);
@@ -56,12 +71,17 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   const excludedEvidence = new Set(review.excludedEvidenceIds);
   const toggle = (list: string[], id: string, include: boolean) => include ? list.filter(item => item !== id) : [...new Set([...list, id])];
   const name = baseName(session);
+  const includedSteps = data.actions.filter(action => !excludedActions.has(action.id)).length;
+  const includedEvidence = evidence.filter(item => !excludedEvidence.has(item.id)).length;
+  const host = new URL(session.startUrl).host;
+  const suggestedTitle = titleFor(evidence.find(item => item.id === review.failureEvidenceId));
 
   const timeline = [
     ...data.actions.map(action => ({ at: action.elapsedMs, kind: 'action' as const, action })),
     ...session.gaps.map((gap, index) => ({ at: gap.startElapsedMs, kind: 'gap' as const, text: `Recording gap ${index + 1}: paused${gap.endElapsedMs !== null ? ` for ${formatElapsed(gap.endElapsedMs - gap.startElapsedMs)}` : ''}. Actions during the pause were not captured.` })),
     ...data.unsupported.map(step => ({ at: step.elapsedMs, kind: 'unsupported' as const, text: step.description })),
   ].sort((a, b) => a.at - b.at || (a.kind === 'action' ? 1 : -1));
+  let stepNumber = 0;
 
   async function flushReview() {
     clearTimeout(saveTimer.current);
@@ -69,16 +89,29 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
     setSaved(true);
   }
 
-  async function exportFile(kind: 'markdown' | 'json' | 'playwright' | 'screenshot') {
+  const FILES: Record<ExportKind, string> = { markdown: `${name}-report.md`, json: `${name}.recording.json`, playwright: `${name}.spec.ts`, screenshot: bundle?.value?.screenshotName ?? `${name}-screenshot.png` };
+
+  async function exportFile(kind: ExportKind) {
     setError(null);
     try {
       await flushReview();
       const value = buildExport(current!);
-      if (kind === 'markdown') download(`${name}-report.md`, value.markdown, 'text/markdown');
-      else if (kind === 'json') download(`${name}.recording.json`, value.json, 'application/json');
-      else if (kind === 'playwright') download(`${name}.spec.ts`, value.playwright, 'text/plain');
+      if (kind === 'markdown') download(FILES.markdown, value.markdown, 'text/markdown');
+      else if (kind === 'json') download(FILES.json, value.json, 'application/json');
+      else if (kind === 'playwright') download(FILES.playwright, value.playwright, 'text/plain');
       else if (value.screenshotName && data!.screenshot) download(value.screenshotName, data!.screenshot.blob);
+      toast.show(`Downloaded ${FILES[kind]}`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Export failed.'); }
+  }
+
+  async function copy(kind: 'markdown' | 'playwright') {
+    setError(null);
+    try {
+      await flushReview();
+      const value = buildExport(current!);
+      await copyText(kind === 'markdown' ? value.markdown : value.playwright);
+      toast.show(kind === 'markdown' ? 'Report copied as Markdown' : 'Playwright draft copied');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Copy failed.'); }
   }
 
   async function discardScreenshot() {
@@ -90,107 +123,176 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   }
 
   const playwright = bundle?.value?.recording.playwright;
+  const formats: { kind: ExportKind; icon: IconName; title: string; text: string; testId: string; disabled: boolean }[] = [
+    { kind: 'markdown', icon: 'file', title: 'Markdown report', text: 'For an issue tracker or a pull request.', testId: 'export-markdown', disabled: !bundle?.value },
+    { kind: 'playwright', icon: 'code', title: 'Playwright draft', text: 'Editable test; review before running.', testId: 'export-playwright', disabled: !bundle?.value },
+    { kind: 'json', icon: 'braces', title: 'JSON recording', text: 'Complete, versioned data (schema v1).', testId: 'export-json', disabled: !bundle?.value },
+    { kind: 'screenshot', icon: 'image', title: 'Screenshot', text: bundle?.value?.screenshotName ? 'PNG, as captured.' : 'Capture and include one first.', testId: 'export-screenshot', disabled: !bundle?.value?.screenshotName },
+  ];
+
   return (
-    <>
-      <button className="link back" onClick={() => { void flushReview().then(onClose); }} data-testid="back">← Session history</button>
-      <section className="card">
-        <h2>Review recording <StatusBadge status={session.status} /></h2>
-        <p className="muted small"><span className="url">{session.startUrl}</span><br />{formatTime(session.startedAt)} · typed text {session.recordValues ? 'recorded (non-sensitive fields)' : 'not recorded'}</p>
-        {session.interruption && <p className="notice warn" data-testid="interruption">{session.interruption.message}</p>}
-        {session.notes.map(note => <p className="notice" key={note}>{note}</p>)}
-        {session.counts.dropped > 0 && <p className="notice">{session.counts.dropped} additional events were not stored because a collection limit was reached.</p>}
-        {(session.counts.outOfScope ?? 0) > 0 && <p className="notice" data-testid="out-of-scope">{session.counts.outOfScope} console, exception, or network events came from embedded frames or could not be attributed to the recorded page, so they were not stored. BugReel records the main frame only.</p>}
+    <div className="stack review-page">
+      <button className="ghost sm back" onClick={() => { void flushReview().then(onClose); }} data-testid="back"><Icon name="back" />Session history</button>
+
+      <section className="card summary" aria-labelledby="review-heading">
+        <header className="card-head">
+          <h2 id="review-heading">Review recording <StatusBadge status={session.status} /></h2>
+        </header>
+        <p className="url ellipsis" title={session.startUrl}>{session.startUrl}</p>
+        <p className="muted small">
+          {formatTime(session.startedAt)}
+          {session.stoppedAt && ` · ${formatDuration(Date.parse(session.stoppedAt) - Date.parse(session.startedAt))}`}
+          {` · typed text ${session.recordValues ? 'recorded (non-sensitive fields)' : 'not recorded'}`}
+        </p>
+        <ul className="chips" aria-label="Summary">
+          <li><Icon name="list" size={13} />{plural(includedSteps, 'step')}</li>
+          <li className={evidence.length ? 'alert' : ''}><Icon name="alert" size={13} />{plural(evidence.length, 'error')}</li>
+          <li><Icon name="image" size={13} />{data.screenshot ? 'Screenshot' : 'No screenshot'}</li>
+        </ul>
+        {session.interruption && <Notice tone="warn" testId="interruption">{session.interruption.message}</Notice>}
+        {session.notes.map(note => <Notice key={note}>{note}</Notice>)}
+        {session.counts.dropped > 0 && <Notice>{session.counts.dropped} additional events were not stored because a collection limit was reached.</Notice>}
+        {(session.counts.outOfScope ?? 0) > 0 && <Notice testId="out-of-scope">{session.counts.outOfScope} console, exception, or network events came from embedded frames in the same process or could not be attributed to the recorded page, so they were not stored. BugReel records the main frame only; frames Chrome runs in a separate process are not observed or counted.</Notice>}
       </section>
 
-      <section className="card" aria-labelledby="describe-heading">
-        <h2 id="describe-heading">Describe the bug</h2>
-        <label className="field">Title<input data-testid="title" value={review.title} maxLength={200} placeholder={`Bug report for ${new URL(session.startUrl).host}`} onChange={event => update({ title: event.target.value })} /></label>
-        <label className="field">Expected behaviour<textarea data-testid="expected" value={review.expected} maxLength={5000} rows={3} onChange={event => update({ expected: event.target.value })} /></label>
-        <label className="field">Actual behaviour<textarea data-testid="actual" value={review.actual} maxLength={5000} rows={3} onChange={event => update({ actual: event.target.value })} /></label>
-        <label className="field">Notes (optional)<textarea data-testid="notes" value={review.notes} maxLength={5000} rows={2} onChange={event => update({ notes: event.target.value })} /></label>
-        <p className="muted small" aria-live="polite">{saved ? 'Saved locally.' : 'Saving…'}</p>
-      </section>
+      <Section id="describe" step={1} title="Describe the bug">
+        <label className="field">Title<input data-testid="title" value={review.title} maxLength={200} placeholder={`Bug report for ${host}`} onChange={event => update({ title: event.target.value })} /></label>
+        {!review.title.trim() && suggestedTitle && (
+          <button className="suggestion" data-testid="title-suggestion" onClick={() => update({ title: suggestedTitle })}>
+            <Icon name="zap" size={13} /><span className="ellipsis">Use “{suggestedTitle}”</span>
+          </button>
+        )}
+        <label className="field">Expected behaviour<textarea data-testid="expected" value={review.expected} maxLength={5000} rows={2} placeholder="What should have happened?" onChange={event => update({ expected: event.target.value })} /></label>
+        <label className="field">Actual behaviour<textarea data-testid="actual" value={review.actual} maxLength={5000} rows={2} placeholder="What happened instead?" onChange={event => update({ actual: event.target.value })} /></label>
+        <label className="field"><span>Notes <span className="optional">(optional)</span></span><textarea data-testid="notes" value={review.notes} maxLength={5000} rows={2} placeholder="Environment, frequency, workarounds…" onChange={event => update({ notes: event.target.value })} /></label>
+      </Section>
 
-      <section className="card" aria-labelledby="steps-heading">
-        <h2 id="steps-heading">Steps ({data.actions.filter(action => !excludedActions.has(action.id)).length} of {data.actions.length} included)</h2>
+      <Section id="steps" step={2} title="Steps" aside={<span className="count">{includedSteps} of {data.actions.length} included</span>}>
         <p className="muted small">Uncheck steps that are not part of the reproduction.</p>
-        <ol className="steps review" data-testid="steps">
-          {timeline.map(item => item.kind === 'action' ? (
-            <li key={item.action.id} data-testid="step">
-              <label className="check">
-                <input type="checkbox" checked={!excludedActions.has(item.action.id)} onChange={event => update({ excludedActionIds: toggle(review.excludedActionIds, item.action.id, event.target.checked) })} />
-                <span>{item.action.label}{item.action.selector?.confidence === 'fallback' && <small>Low-confidence selector</small>}</span>
-              </label>
-            </li>
-          ) : <li key={`${item.kind}-${item.at}-${item.text}`} className={item.kind} data-testid={item.kind}>{item.kind === 'gap' ? '⏸ ' : '⚠ Not replayable: '}{item.text}</li>)}
+        <ol className="timeline" data-testid="steps">
+          {timeline.map(item => {
+            if (item.kind !== 'action') return (
+              <li key={`${item.kind}-${item.at}-${item.text}`} className={`marker ${item.kind}`} data-testid={item.kind}>
+                <Icon name={item.kind === 'gap' ? 'pause' : 'alert'} size={14} /><span>{item.kind === 'gap' ? '' : 'Not replayable: '}{item.text}</span>
+              </li>
+            );
+            const included = !excludedActions.has(item.action.id);
+            stepNumber++;
+            return (
+              <li key={item.action.id} data-testid="step" className={included ? '' : 'excluded'}>
+                <label className="step-row">
+                  <input type="checkbox" checked={included} onChange={event => update({ excludedActionIds: toggle(review.excludedActionIds, item.action.id, event.target.checked) })} />
+                  <span className="step-no" aria-hidden="true">{stepNumber}</span>
+                  <Icon name={actionIcon(item.action.type)} size={14} className="step-icon" />
+                  <span className="step-text">{item.action.label}{item.action.selector?.confidence === 'fallback' && <span className="tag warn">Low-confidence selector</span>}</span>
+                  <span className="step-time">+{formatElapsed(item.action.elapsedMs)}</span>
+                </label>
+              </li>
+            );
+          })}
         </ol>
-      </section>
+      </Section>
 
-      <section className="card" aria-labelledby="evidence-heading">
-        <h2 id="evidence-heading">Evidence</h2>
-        {evidence.length === 0 ? <p className="muted" data-testid="no-evidence">No console or network errors were captured. You can still report a visual or behavioural bug.</p> : (
+      <Section id="evidence" step={3} title="Evidence" aside={evidence.length ? <span className="count">{includedEvidence} of {evidence.length} included</span> : undefined}>
+        {evidence.length === 0 ? (
+          <div className="empty" data-testid="no-evidence">
+            <span className="empty-icon"><Icon name="check" size={20} /></span>
+            <span className="muted small">No console or network errors were captured. You can still report a visual or behavioural bug.</span>
+          </div>
+        ) : (
           <>
             <p className="muted small">Uncheck items to leave them out of the export. Optionally mark one item as the failure signature; the Playwright draft will assert that it occurs.</p>
             <ul className="evidence" data-testid="evidence">
-              {evidence.map(item => (
-                <li key={item.id} data-testid="evidence-item">
-                  <label className="check">
-                    <input type="checkbox" checked={!excludedEvidence.has(item.id)} data-testid="include-evidence"
-                      onChange={event => update({ excludedEvidenceIds: toggle(review.excludedEvidenceIds, item.id, event.target.checked), ...(event.target.checked || review.failureEvidenceId !== item.id ? {} : { failureEvidenceId: null }) })} />
-                    <span><strong>{item.label}</strong> <small>+{formatElapsed(item.elapsedMs)}</small><code className="detail">{item.detail}</code></span>
-                  </label>
-                  <label className="radio">
-                    <input type="radio" name="signature" checked={review.failureEvidenceId === item.id} data-testid="signature"
-                      onChange={() => update({ failureEvidenceId: item.id, excludedEvidenceIds: review.excludedEvidenceIds.filter(id => id !== item.id) })} />
-                    Failure signature
-                  </label>
-                </li>
-              ))}
+              {evidence.map(item => {
+                const included = !excludedEvidence.has(item.id);
+                const signature = review.failureEvidenceId === item.id;
+                return (
+                  <li key={item.id} data-testid="evidence-item" className={`${included ? '' : 'excluded'} ${signature ? 'signature' : ''}`}>
+                    <div className="evidence-head">
+                      <span className={`kind ${item.kind}`}><Icon name={item.icon} size={14} /></span>
+                      <strong className="evidence-label">{item.label}</strong>
+                      <span className="step-time">+{formatElapsed(item.elapsedMs)}</span>
+                    </div>
+                    <code className="detail">{item.detail}</code>
+                    <div className="evidence-actions">
+                      <label className="inline-check">
+                        <input type="checkbox" checked={included} data-testid="include-evidence" aria-label={`Include in export: ${item.label}`}
+                          onChange={event => update({ excludedEvidenceIds: toggle(review.excludedEvidenceIds, item.id, event.target.checked), ...(event.target.checked || review.failureEvidenceId !== item.id ? {} : { failureEvidenceId: null }) })} />
+                        Include
+                      </label>
+                      <label className={`pill-radio ${signature ? 'on' : ''}`}>
+                        <input type="radio" name="signature" checked={signature} data-testid="signature" aria-label={`Failure signature: ${item.label}`}
+                          onChange={() => update({ failureEvidenceId: item.id, excludedEvidenceIds: review.excludedEvidenceIds.filter(id => id !== item.id) })} />
+                        <Icon name="zap" size={12} />Failure signature
+                      </label>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
-            <label className="radio"><input type="radio" name="signature" checked={review.failureEvidenceId === null} onChange={() => update({ failureEvidenceId: null })} data-testid="no-signature" />No failure signature (visual or behavioural bug)</label>
+            <label className="inline-check none"><input type="radio" name="signature" checked={review.failureEvidenceId === null} onChange={() => update({ failureEvidenceId: null })} data-testid="no-signature" />No failure signature (visual or behavioural bug)</label>
           </>
         )}
-      </section>
+      </Section>
 
-      <section className="card" aria-labelledby="screenshot-heading">
-        <h2 id="screenshot-heading">Screenshot</h2>
+      <Section id="screenshot" step={4} title="Screenshot">
         {screenshotUrl ? (
           <>
             <img className="shot" src={screenshotUrl} alt="Captured screenshot of the recorded tab" data-testid="screenshot-preview" />
-            <p className="notice warn small">Text filtering does not apply to images. Check the screenshot for personal or confidential information before including it.</p>
-            <label className="check"><input type="checkbox" data-testid="include-screenshot" checked={review.includeScreenshot} onChange={event => update({ includeScreenshot: event.target.checked })} /><span>Include screenshot in export</span></label>
-            <ConfirmButton label="Discard screenshot" confirmLabel="Confirm discard" onConfirm={discardScreenshot} testId="discard-screenshot" />
+            <Notice tone="warn">Text filtering does not apply to images. Check the screenshot for personal or confidential information before including it.</Notice>
+            <div className="row between">
+              <label className="switch-row compact"><input type="checkbox" role="switch" className="switch" data-testid="include-screenshot" checked={review.includeScreenshot} onChange={event => update({ includeScreenshot: event.target.checked })} /><span className="switch-title">Include screenshot in export</span></label>
+              <ConfirmButton label="Discard screenshot" confirmLabel="Confirm discard" onConfirm={discardScreenshot} testId="discard-screenshot" />
+            </div>
           </>
-        ) : <p className="muted" data-testid="no-screenshot">No screenshot. Screenshots can only be captured while recording.</p>}
-      </section>
+        ) : <p className="muted small" data-testid="no-screenshot">No screenshot. Screenshots can only be captured while recording.</p>}
+      </Section>
 
-      <section className="card" aria-labelledby="export-heading">
-        <h2 id="export-heading">Export</h2>
-        {bundle?.error && <p className="notice error" role="alert">{bundle.error}</p>}
+      <Section id="export" step={5} title="Export">
+        {bundle?.error && <Notice tone="error" role="alert">{bundle.error}</Notice>}
         {playwright && (
-          <div data-testid="draft-status">
+          <div className={`draft-status ${playwright.status}`} data-testid="draft-status">
             <p><strong>Playwright draft: {playwright.status === 'draft' ? 'unverified draft' : 'incomplete, unverified draft'}.</strong> BugReel does not run exported tests and does not confirm that the bug reproduces.</p>
-            <ul className="small">{playwright.notes.map(note => <li key={note}>{note}</li>)}</ul>
+            <details className="notes-toggle" open={playwright.status === 'incomplete'}>
+              <summary>Before you run it ({plural(playwright.notes.length, 'note')})</summary>
+              <ul className="small notes">{playwright.notes.map(note => <li key={note}>{note}</li>)}</ul>
+            </details>
           </div>
         )}
-        <div className="grid">
-          <button data-testid="export-markdown" onClick={() => exportFile('markdown')} disabled={!bundle?.value}>Markdown report</button>
-          <button data-testid="export-json" onClick={() => exportFile('json')} disabled={!bundle?.value}>JSON recording</button>
-          <button data-testid="export-playwright" onClick={() => exportFile('playwright')} disabled={!bundle?.value}>Playwright draft</button>
-          <button data-testid="export-screenshot" onClick={() => exportFile('screenshot')} disabled={!bundle?.value?.screenshotName}>Screenshot</button>
+        <div className="formats">
+          {formats.map(format => (
+            <button key={format.kind} className="format" data-testid={format.testId} onClick={() => exportFile(format.kind)} disabled={format.disabled}>
+              <span className="format-icon"><Icon name={format.icon} size={18} /></span>
+              <span className="format-text"><strong>{format.title}</strong><span className="muted small">{format.text}</span><span className="file ellipsis">{FILES[format.kind]}</span></span>
+              <Icon name="download" className="format-go" />
+            </button>
+          ))}
+        </div>
+        <div className="row">
+          <button className="ghost sm" data-testid="copy-markdown" disabled={!bundle?.value} onClick={() => copy('markdown')}><Icon name="copy" />Copy report as Markdown</button>
+          <button className="ghost sm" data-testid="copy-playwright" disabled={!bundle?.value} onClick={() => copy('playwright')}><Icon name="copy" />Copy Playwright draft</button>
         </div>
         {bundle?.value && (
-          <details>
+          <details className="preview">
             <summary>Preview Playwright draft</summary>
             <pre className="code" data-testid="playwright-preview">{bundle.value.playwright}</pre>
           </details>
         )}
-        {error && <p className="notice error" role="alert" data-testid="error">{error}</p>}
+        {error && <Notice tone="error" role="alert" testId="error">{error}</Notice>}
+      </Section>
+
+      <section className="card quiet">
+        <div className="row between">
+          <span className="muted small">Deleting removes this session from BugReel only. Files you already exported stay in your downloads folder.</span>
+          <ConfirmButton label="Delete session" confirmLabel="Confirm: delete steps, evidence, and screenshot" onConfirm={remove} testId="delete-session" />
+        </div>
       </section>
 
-      <section className="card">
-        <ConfirmButton label="Delete session" confirmLabel="Confirm: delete steps, evidence, and screenshot" onConfirm={remove} testId="delete-session" />
-      </section>
-    </>
+      <div className="review-bar" role="region" aria-label="Review status">
+        <span className={`save-state ${saved ? 'saved' : ''}`} aria-live="polite"><Icon name={saved ? 'check' : 'reload'} size={14} />{saved ? 'Saved locally.' : 'Saving…'}</span>
+        <button className="primary sm" onClick={() => document.getElementById('export')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })}><Icon name="download" />Export</button>
+      </div>
+      {toast.view}
+    </div>
   );
 }

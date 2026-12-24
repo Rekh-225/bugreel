@@ -11,8 +11,13 @@ test('first run explains the debugger permission and data handling before record
   await expect(onboarding).toContainText('Access the page debugger backend');
   await expect(onboarding).toContainText('cannot be made optional');
   await expect(onboarding).toContainText('Password fields are never recorded');
+  await expect(onboarding).toContainText('names and other personal text on the page are not reliably detected');
+  await expect(onboarding).toContainText('files you already exported stay in your downloads folder');
+  // Chrome's default extension-page stylesheet shrinks body text to 75%; the panel must override it to stay readable.
+  expect(await panel.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.ticks li')!).fontSize))).toBeGreaterThanOrEqual(13);
   await panel.getByTestId('onboarding-done').click();
   await expect(panel.getByTestId('start')).toBeEnabled();
+  await expect(panel.getByTestId('downloads-note')).toHaveText('Files you already exported stay in your downloads folder.');
   await panel.reload();
   await expect(panel.getByTestId('onboarding')).toHaveCount(0);
 });
@@ -118,6 +123,31 @@ test('an exported draft is executable by the Playwright CLI once required values
   const { exit, output } = await runDraft(testInfo.outputPath('draft'), draft.text, { BUGREEL_VALUE_1: 'any-password', BUGREEL_VALUE_2: 'qa@example.test' });
   expect(exit, output).toBe(0);
   expect(output).toContain('1 passed');
+});
+
+test('review helpers: a factual title suggestion, copy to clipboard, and download confirmations', async ({ context, panel, site }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await skipOnboarding(panel);
+  await startRecording(panel);
+  await site.getByTestId('checkout').click();
+  await expect(panel.getByTestId('live-counts')).toContainText('1 network errors');
+  await stopRecording(panel);
+  await expect(panel.getByTestId('title-suggestion')).toHaveCount(0);           // no signature yet
+  await panel.getByTestId('evidence-item').filter({ hasText: 'POST → HTTP 500' }).getByTestId('signature').check();
+  await expect(panel.getByTestId('title-suggestion')).toHaveText('Use “POST /api/fail returns HTTP 500”');
+  await panel.getByTestId('title-suggestion').click();
+  await expect(panel.getByTestId('title')).toHaveValue('POST /api/fail returns HTTP 500');
+  await expect(panel.getByTestId('title-suggestion')).toHaveCount(0);
+
+  await panel.getByTestId('copy-markdown').click();
+  await expect(panel.getByRole('status').or(panel.locator('.toast'))).toContainText('Report copied as Markdown');
+  const copied = await panel.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain('# POST /api/fail returns HTTP 500');
+  expect(copied).toContain('**Unverified BugReel recording.**');
+
+  const [download] = await Promise.all([panel.waitForEvent('download'), panel.getByTestId('export-playwright').click()]);
+  await expect(panel.locator('.toast')).toHaveText(`Downloaded ${download.suggestedFilename()}`);
+  await expect(panel.getByText('Saved locally.')).toBeVisible();
 });
 
 test('reviewing a visual bug without errors still exports, with an action-only draft', async ({ panel, site }) => {

@@ -11,7 +11,7 @@ These are real captures of the page and of the extension's panel UI, composed si
 | `3-demo-page-while-recording.png` | The demo page alone, with the in-page recording indicator |
 | `4-recording.png` | Recording view: status and timer, controls, live counts, step feed, screenshot |
 | `5-review.png` | Review summary and the bug description |
-| `6-export.png` | Draft status and the export formats with file names |
-| `7-evidence.png` | Evidence cards with include toggles and the selected failure signature |
+| `6-export.png` | Export summary, the report row, and the Playwright draft's status |
+| `7-evidence.png` | Evidence cards with include toggles and the selected main error |
 
 For design review at panel width in light and dark themes, `BUGREEL_UX_SHOTS=1 npx playwright test -c playwright.extension.config.ts apps/extension/tests/ux-screens.spec.ts` writes every panel state to `test-results/ux/` (gitignored).

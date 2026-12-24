@@ -23,7 +23,7 @@ Choose a tab, press Start, reproduce the problem, press Stop. BugReel captures t
 
 Honest by design
 • The Playwright draft is labelled UNVERIFIED. BugReel never runs it and never claims the bug was reproduced.
-• Typed text is not recorded unless you turn it on for a session. Password fields and fields that look sensitive are never read.
+• Typed text is not recorded unless you turn it on for a session; while it is off, query values and fragments are also hidden in addresses the page creates. Password fields and fields identified as sensitive are never read.
 • Request and response bodies, headers, cookies, and page storage are never collected. URLs and messages are redacted on a best-effort basis; names and other personal text are not reliably detected, so review exports before sharing.
 • Deleting a session removes it from BugReel; files you already exported stay in your downloads folder.
 • Screenshots are taken only on request, are shown to you first, and are excluded from exports until you include them.
@@ -59,10 +59,10 @@ Open source: https://github.com/Rekh-225/bugreel
 
 | Dashboard category | Declare? | Why |
 | --- | --- | --- |
-| Personally identifiable information | **Yes** | If the user enables typed-text recording, ordinary text fields may contain names or other identifiers; a screenshot can show any personal information on screen; report text is free-form. Password and sensitive fields are never read. |
+| Personally identifiable information | **Yes** | If the user enables typed-text recording, ordinary text fields may contain names or other identifiers; a screenshot can show any personal information on screen; report text is free-form. Password fields and fields identified as sensitive are never read. |
 | Health information | No | Not targeted, but a screenshot or typed text on a health site could contain it. Declare if the owner prefers the conservative reading. |
-| Financial and payment information | No (never read) | Payment fields (`cc-*` autocomplete, card-like names) are never read. A screenshot could still show payment details on screen; keep the screenshot consent wording prominent. |
-| Authentication information | No (never read) | Passwords and one-time codes are never read; cookies and headers are not collected. Screenshots could show authentication UI. |
+| Financial and payment information | No (not read from fields identified as payment fields) | Fields identified as payment fields (`cc-*` autocomplete, card-like names) are never read. A screenshot could still show payment details on screen; keep the screenshot consent wording prominent. |
+| Authentication information | No (not read from fields identified as password or one-time-code fields) | Fields identified as password or one-time-code fields are never read; cookies and headers are not collected. Screenshots could show authentication UI. |
 | Personal communications | No | Not collected unless present in a screenshot or typed into an ordinary field with value recording on. |
 | Location | No | Not collected. |
 | Web history | **Yes** | Sanitized URLs of the pages the recorded tab visits during a session are stored (the FAQ counts "domains or URLs the browser interacts with" as web browsing activity). Only for the selected tab between Start and Stop. |
@@ -85,7 +85,7 @@ Enter in the "Notes for reviewers" field (adapt paths):
 
 ## Store screenshots
 
-`npm run ext:store-shots` regenerates `docs/extension/store/*.png` (1280×800) from the side-panel page loaded as a tab in Playwright's Chromium against the synthetic demo site. They are real captures of the extension's panel UI, but **not** captures of Chrome's side-panel chrome (frame, toolbar); take those manually from desktop Chrome once the manual test plan has been executed.
+`npm run ext:store-shots` regenerates `docs/extension/store/*.png` (1280×800) in Playwright's Chromium against the synthetic demo site. Each image places the demo page (880 px) beside the side-panel page (400 px), loaded as a tab; `3-demo-page-while-recording.png` is the demo page alone. They are real captures of the page and the extension's panel UI, but **not** captures of Chrome's side-panel chrome (frame, toolbar); take those manually from desktop Chrome once the manual test plan has been executed.
 
 ## Do not claim
 

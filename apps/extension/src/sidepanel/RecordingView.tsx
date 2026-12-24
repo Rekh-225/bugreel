@@ -4,6 +4,8 @@ import { formatElapsed, loadSessionData, recordedMs, request, type SessionData }
 import { ConfirmButton, Icon, Notice, Section, actionIcon, plural, useScreenshotUrl } from './ui';
 
 const VISIBLE_STEPS = 12;
+export const PAUSE_UNCONFIRMED = "Waiting for the page to confirm the pause. Until it does, BugReel's script in the page may still read fields allowed for this session; BugReel discards anything it sends, so nothing from this time is stored.";
+export const RESUME_UNCONFIRMED = 'Waiting for the page to confirm that capture resumed. Actions before it does may be missing.';
 
 /** The active recording. While `privacy` is set, that view is shown below a compact status strip instead of the controls;
  *  this component stays mounted so the status and the live counts keep being announced. */
@@ -14,6 +16,14 @@ export function RecordingView({ active, target, onStopped, privacy, onBack }: { 
   const [error, setError] = useState<string | null>(null);
   const screenshotUrl = useScreenshotUrl(data?.screenshot);
   const feed = useRef<HTMLOListElement>(null);
+  const captureButton = useRef<HTMLButtonElement>(null);
+  /** Discarding removes the focused control with its section; focus then goes to the button that takes a new one. */
+  const refocusCapture = useRef(false);
+  useEffect(() => {
+    if (!refocusCapture.current || screenshotUrl || busy) return;
+    refocusCapture.current = false;
+    captureButton.current?.focus();
+  }, [screenshotUrl, busy]);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,7 +57,7 @@ export function RecordingView({ active, target, onStopped, privacy, onBack }: { 
     { label: 'Steps', value: actions.length, icon: 'list' as const },
     { label: 'Console', value: counts.console, icon: 'terminal' as const, alert: counts.console > 0 },
     { label: 'Network', value: counts.network, icon: 'network' as const, alert: counts.network > 0 },
-    { label: 'Not replayable', value: counts.unsupported, icon: 'alert' as const },
+    ...(counts.unsupported > 0 ? [{ label: 'Not replayable', value: counts.unsupported, icon: 'alert' as const }] : []),
   ] : [];
 
   return (
@@ -55,24 +65,26 @@ export function RecordingView({ active, target, onStopped, privacy, onBack }: { 
       <section className={`card live ${state}`} aria-labelledby="recording-status">
         <div className="live-head" data-testid="recording-indicator">
           <span className="pulse" aria-hidden="true" />
-          <strong id="recording-status" data-testid="recording-status" aria-live="polite">{stopping ? 'Stopping…' : pausing ? 'Pausing…' : paused ? 'Paused' : 'Recording'}</strong>
+          <h2 id="recording-status" data-testid="recording-status" tabIndex={-1} data-view-heading="recording">{stopping ? 'Stopping…' : pausing ? 'Pausing…' : paused ? 'Paused' : 'Recording'}</h2>
           <span className="timer" aria-label="Elapsed time">{data && formatElapsed(recordedMs(data.session, now))}</span>
         </div>
         {privacy ? <div className="controls"><button className="wide" onClick={onBack}><Icon name="back" />Back to recording</button></div> : (
           <>
             <p className="url ellipsis" title={active.origin}>{active.origin}</p>
             {target && target.tabId !== active.tabId && <Notice>BugReel is recording a different tab. Switch to it to continue reproducing the bug.</Notice>}
-            {pausing && <Notice tone="warn" testId="pause-unconfirmed">Waiting for the page to confirm the pause. Until it does, BugReel's script in the page may still read fields allowed for this session; BugReel discards anything it sends, so nothing from this time is stored.</Notice>}
+            {pausing && <Notice tone="warn" testId="pause-unconfirmed">{PAUSE_UNCONFIRMED}</Notice>}
             {paused && !pausing && <Notice tone="warn">Paused: actions are not recorded. The exported test will show a gap here and must be completed by hand.</Notice>}
-            {resumeUnconfirmed && <Notice testId="resume-unconfirmed">Waiting for the page to confirm that capture resumed. Actions before it does may be missing.</Notice>}
+            {resumeUnconfirmed && <Notice testId="resume-unconfirmed">{RESUME_UNCONFIRMED}</Notice>}
+            <p className="hint"><Icon name="info" size={14} />Reproduce the bug in the tab, then press Stop and review.</p>
 
             <div className="controls">
               {paused
                 ? <button data-testid="resume" disabled={!!busy || stopping} onClick={() => run('resume', { type: 'resume' })}><Icon name="play" />Resume</button>
                 : <button data-testid="pause" disabled={!!busy || stopping} onClick={() => run('pause', { type: 'pause' })}><Icon name="pause" />Pause</button>}
-              <button data-testid="capture-screenshot" disabled={!!busy || stopping} onClick={() => run('screenshot', { type: 'captureScreenshot' })}>
+              <button ref={captureButton} data-testid="capture-screenshot" aria-describedby={data?.screenshot ? undefined : 'screenshot-hint'} disabled={!!busy || stopping} onClick={() => run('screenshot', { type: 'captureScreenshot' })}>
                 <Icon name="camera" />{busy === 'screenshot' ? 'Capturing…' : data?.screenshot ? 'Replace screenshot' : 'Screenshot'}
               </button>
+              {!data?.screenshot && <p className="hint" id="screenshot-hint"><Icon name="camera" size={14} />Take a screenshot before you stop. You cannot add one afterwards.</p>}
               <button className="danger wide" data-testid="stop" disabled={!!busy || stopping} onClick={() => run('stop', { type: 'stop' }, () => onStopped(active.sessionId))}>
                 <Icon name="stop" />{stopping ? 'Stopping…' : 'Stop and review'}
               </button>
@@ -101,7 +113,7 @@ export function RecordingView({ active, target, onStopped, privacy, onBack }: { 
           </Section>
 
           {screenshotUrl && (
-            <Section id="shot" title="Screenshot" aside={<ConfirmButton label="Discard screenshot" confirmLabel="Discard" testId="discard-screenshot" onConfirm={() => run('discard', { type: 'deleteScreenshot', sessionId: active.sessionId })} compact />}>
+            <Section id="shot" title="Screenshot" aside={<ConfirmButton label="Discard screenshot" confirmLabel="Discard" testId="discard-screenshot" onConfirm={() => run('discard', { type: 'deleteScreenshot', sessionId: active.sessionId }, () => { refocusCapture.current = true; })} compact />}>
               <img className="shot thumb" src={screenshotUrl} alt="Captured screenshot of the recorded tab" data-testid="screenshot-preview" />
               <p className="hint"><Icon name="image" size={14} />Screenshot pixels are not redacted. You decide on the review screen whether to include it.</p>
             </Section>

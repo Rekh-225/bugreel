@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { assertionGap, type ConsoleItem, type NetworkItem } from '../../../../packages/core/src/index';
 import { putReview } from '../shared/db';
 import type { ReviewRecord } from '../shared/types';
-import { baseName, buildExport, copyText, download, formatDuration, formatElapsed, formatTime, loadSessionData, request, type SessionData } from './data';
-import { ConfirmButton, Icon, Notice, Section, StatusBadge, actionIcon, plural, useScreenshotUrl, useToast, type IconName } from './ui';
+import { baseName, buildExport, copyText, download, formatDuration, formatElapsed, formatTime, loadSessionData, request, seenSessions, type SessionData } from './data';
+import { ConfirmButton, Icon, Notice, Section, StatusBadge, plural, useScreenshotUrl, useToast, type IconName } from './ui';
 
 type Evidence = (ConsoleItem | NetworkItem) & { label: string; detail: string; icon: IconName };
 
@@ -55,12 +55,12 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   const screenshotUrl = useScreenshotUrl(data?.screenshot);
   const includeShot = useRef<HTMLInputElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
-  /** Excluding the marked item took the mark with it. Said once on screen, never stored or exported. */
-  const [markCleared, setMarkCleared] = useState(false);
+  /** The item whose exclusion took the main error mark with it. Said in its row, never stored or exported. */
+  const [markCleared, setMarkCleared] = useState<string | null>(null);
   const toast = useToast();
 
   const reload = () => loadSessionData(sessionId).then(next => { setData(next ?? null); if (next) setReview(current => current ?? next.review); });
-  useEffect(() => { void reload(); }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { seenSessions.add(sessionId); void reload(); }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
   // A session that is still finishing (for example right after an interruption) is refreshed until it settles.
   const settling = data?.session.status === 'recording' || data?.session.status === 'paused';
   useEffect(() => {
@@ -96,7 +96,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
 
   function update(patch: Partial<ReviewRecord>) {
     if (!review) return;
-    if (patch.failureEvidenceId) setMarkCleared(false);
+    if (patch.failureEvidenceId) setMarkCleared(null);
     const next = { ...review, ...patch, updatedAt: new Date().toISOString() };
     setReview(next);
     // Chrome drops a message from a closing document if the worker still has to start, so wake it when an edit begins.
@@ -114,7 +114,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   }, [current]);
 
   if (data === undefined || (data && !review)) return <p className="muted" aria-busy="true">Loading…</p>;
-  if (data === null || !review || !current) return <section className="card"><p>This session no longer exists.</p><button onClick={onClose}><Icon name="back" />Back</button></section>;
+  if (data === null || !review || !current) return <section className="card"><p tabIndex={-1} data-view-heading="review">This session no longer exists.</p><button onClick={onClose}><Icon name="back" />Back</button></section>;
 
   const { session } = data;
   const evidence = [...data.network, ...data.console].sort((a, b) => a.elapsedMs - b.elapsedMs).map(describeEvidence);
@@ -189,7 +189,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   }
 
   async function discardScreenshot() {
-    try { await request({ type: 'deleteScreenshot', sessionId }); setReview(value => value && { ...value, includeScreenshot: false }); await reload(); } catch (cause) { setError({ message: cause instanceof Error ? cause.message : 'Could not discard the screenshot.' }); }
+    try { await request({ type: 'deleteScreenshot', sessionId }); setReview(value => value && { ...value, includeScreenshot: false }); await reload(); document.getElementById('screenshot-heading')?.focus(); } catch (cause) { setError({ message: cause instanceof Error ? cause.message : 'Could not discard the screenshot.' }); }
   }
 
   async function remove() {
@@ -207,7 +207,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
 
       <section className="card summary" aria-labelledby="review-heading">
         <header className="card-head">
-          <h2 id="review-heading">Review recording <StatusBadge status={session.status} /></h2>
+          <h2 id="review-heading" tabIndex={-1} data-view-heading="review">Review recording <StatusBadge status={session.status} /></h2>
         </header>
         <p className="url ellipsis" title={session.startUrl}>{session.startUrl}</p>
         <p className="muted small">
@@ -265,9 +265,8 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
               <li key={item.action.id} data-testid="step" className={included ? '' : 'excluded'}>
                 <label className="step-row">
                   <input type="checkbox" checked={included} onChange={event => update({ excludedActionIds: toggle(review.excludedActionIds, item.action.id, event.target.checked) })} />
-                  <span className="step-no" aria-hidden="true">{stepNumber}</span>
-                  <Icon name={actionIcon(item.action.type)} size={14} className="step-icon" />
-                  <span className="step-text">{item.action.label}{item.action.selector?.confidence === 'fallback' && <span className="tag warn">Low-confidence selector</span>}</span>
+                  <span className="step-num" aria-hidden="true">{stepNumber}</span>
+                  <span className="step-text">{item.action.label}{item.action.selector?.confidence === 'fallback' && <span className="tag warn">Low-confidence selector</span>}{!included && <span className="badge">Not included</span>}</span>
                   <span className="step-time">+{formatElapsed(item.action.elapsedMs)}</span>
                 </label>
               </li>
@@ -295,25 +294,32 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
                       <div className="evidence-head">
                         <span className={`kind ${item.kind}`}><Icon name={item.icon} size={14} /></span>
                         <strong className="evidence-label">{item.label}</strong>
-                        {!included && <span className="badge">Not included</span>}
-                        <span className="step-time">+{formatElapsed(item.elapsedMs)}</span>
+                        <label className="inline-check include">
+                          <input type="checkbox" checked={included} data-testid="include-evidence" aria-label={`Include in export: ${item.label}`}
+                            onChange={event => {
+                              const clears = !event.target.checked && review.failureEvidenceId === item.id;
+                              if (clears) setMarkCleared(item.id);
+                              else if (event.target.checked && markCleared === item.id) setMarkCleared(null);
+                              update({ excludedEvidenceIds: toggle(review.excludedEvidenceIds, item.id, event.target.checked), ...(clears ? { failureEvidenceId: null } : {}) });
+                            }} />
+                          Include
+                        </label>
+                      </div>
+                      {/* The region is in every row before any text, or the change would not be announced. */}
+                      <div aria-live="polite" data-testid={markCleared === item.id ? 'main-error-cleared' : undefined}>
+                        {markCleared === item.id && <Notice tone="warn">Main error cleared because that item is no longer included.</Notice>}
                       </div>
                       <code className="detail">{item.detail}</code>
                       <div className="evidence-actions">
-                        <label className="inline-check">
-                          <input type="checkbox" checked={included} data-testid="include-evidence" aria-label={`Include in export: ${item.label}`}
-                            onChange={event => {
-                            const clears = !event.target.checked && review.failureEvidenceId === item.id;
-                            if (clears) setMarkCleared(true);
-                            update({ excludedEvidenceIds: toggle(review.excludedEvidenceIds, item.id, event.target.checked), ...(clears ? { failureEvidenceId: null } : {}) });
-                          }} />
-                          Include
-                        </label>
                         <label className={`pill-radio ${signature ? 'on' : ''}`}>
                           <input type="radio" name="signature" checked={signature} data-testid="signature" aria-label={`Main error: ${item.label}`}
                             onChange={() => update({ failureEvidenceId: item.id, excludedEvidenceIds: review.excludedEvidenceIds.filter(id => id !== item.id) })} />
                           <Icon name="zap" size={12} />Main error
                         </label>
+                        <span className="evidence-meta">
+                          {!included && <span className="badge">Not included</span>}
+                          <span className="step-time">+{formatElapsed(item.elapsedMs)}</span>
+                        </span>
                       </div>
                     </li>
                   );
@@ -323,14 +329,11 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
                   click, and Space on a checked radio gives only the key press. */}
               <label className="inline-check none"><input type="radio" name="signature" checked={review.failureEvidenceId === null} onChange={() => undefined} onClick={chooseNoMainError} onKeyDown={event => { if (event.key === ' ' && review.failureEvidenceId === null) chooseNoMainError(); }} data-testid="no-signature" />No main error (visual or behavioural bug)</label>
             </div>
-            <div aria-live="polite" data-testid="main-error-cleared">
-              {markCleared && <Notice tone="warn">Main error cleared because that item is no longer included.</Notice>}
-            </div>
           </>
         )}
       </Section>
 
-      <Section id="screenshot" step={4} title="Screenshot">
+      <Section id="screenshot" step={4} title="Screenshot" focusHeading>
         {screenshotUrl ? (
           <>
             <img className="shot" src={screenshotUrl} alt="Captured screenshot of the recorded tab" data-testid="screenshot-preview" />

@@ -156,37 +156,41 @@ test('the radios form one named group around a list that keeps its list role', a
   await expect(panel.locator('#evidence')).toContainText('Untick items to leave them out of the export. You can mark one as the main error, and the Playwright draft will check that it occurs when it can. Exported files call this the failure signature.');
 });
 
-test('at 320 px the pill stays on one line beside Include', async ({ panel, site }) => {
+test('at 320 px Include sits on the title row and the pill stays on one line below it', async ({ panel, site }) => {
   await panel.setViewportSize({ width: 320, height: 700 });
   await checkout(panel, site);
   const item = panel.getByTestId('evidence-item').filter({ hasText: 'POST → HTTP 500' });
   const include = (await item.locator('.inline-check').boundingBox())!;
   const pill = (await item.locator('.pill-radio').boundingBox())!;
   expect(pill.height).toBeLessThan(30);
-  expect(Math.abs((pill.y + pill.height / 2) - (include.y + include.height / 2))).toBeLessThan(3);
-  expect(pill.x).toBeGreaterThan(include.x + include.width);
+  expect(pill.y).toBeGreaterThan(include.y + include.height);
   expect(await panel.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
 const CLEARED = 'Main error cleared because that item is no longer included.';
 const http500 = (panel: Page) => panel.getByTestId('evidence-item').filter({ hasText: 'POST → HTTP 500' });
 
-test('excluding the main error says that the mark was cleared, until another is marked', async ({ panel, site }) => {
+test('excluding the main error says that the mark was cleared, until it is included again or another is marked', async ({ panel, site }) => {
   await checkout(panel, site);
   const status = panel.getByTestId('main-error-cleared');
-  // The region is there before the text arrives, or the change would not be announced.
-  await expect(status).toHaveAttribute('aria-live', 'polite');
-  await expect(status).toHaveText('');
+  // Each row's region is there before the text arrives, or the change would not be announced.
+  await expect(panel.getByTestId('evidence-item').locator('[aria-live="polite"]')).toHaveText(['', '', '']);
+  await expect(status).toHaveCount(0);
   await http500(panel).getByTestId('signature').check();
   await http500(panel).getByTestId('include-evidence').uncheck();
   await expect(status).toHaveText(CLEARED);
+  await expect(status).toHaveAttribute('aria-live', 'polite');
+  // It is said in the row that was just unticked.
+  await expect(http500(panel).getByTestId('main-error-cleared')).toHaveText(CLEARED);
   await expect(panel.getByTestId('no-signature')).toBeChecked();
   await expect(panel.getByRole('status')).toHaveCount(0);
   await http500(panel).getByTestId('include-evidence').check();
-  await expect(status).toHaveText(CLEARED);
+  await expect(status).toHaveCount(0);
+  await http500(panel).getByTestId('signature').check();
+  await http500(panel).getByTestId('include-evidence').uncheck();
   for (const id of ['export-markdown', 'export-json', 'export-playwright']) expect((await downloadText(panel, id)).text).not.toContain(CLEARED);
   await radio(panel, 'Main error: Console error').first().check();
-  await expect(status).toHaveText('');
+  await expect(status).toHaveCount(0);
 });
 
 test('the cleared status does not follow the reviewer out of the review', async ({ panel, site }) => {
@@ -195,13 +199,13 @@ test('the cleared status does not follow the reviewer out of the review', async 
   await http500(panel).getByTestId('include-evidence').uncheck();
   await expect(panel.getByTestId('main-error-cleared')).toHaveText(CLEARED);
   await reopen(panel);
-  await expect(panel.getByTestId('main-error-cleared')).toHaveText('');
+  await expect(panel.getByTestId('main-error-cleared')).toHaveCount(0);
 });
 
 test('excluding an item that is not the main error says nothing', async ({ panel, site }) => {
   await checkout(panel, site);
   await http500(panel).getByTestId('include-evidence').uncheck();
-  await expect(panel.getByTestId('main-error-cleared')).toHaveText('');
+  await expect(panel.getByTestId('main-error-cleared')).toHaveCount(0);
 });
 
 test('a mark cleared by exclusion is not an answer, so the prompt can offer the item again', async ({ panel, site }) => {

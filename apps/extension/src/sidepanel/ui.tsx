@@ -66,13 +66,13 @@ export function ConfirmButton({ label, confirmLabel, onConfirm, testId, compact 
     : <button className={`ghost ${compact ? 'sm' : ''}`} data-testid={testId} onClick={() => setArmed(true)} aria-label={accessibleLabel ?? (compact ? label : undefined)} title={compact ? label : undefined}><Icon name="trash" />{!compact && label}</button>;
 }
 
-/** With `focusHeading`, script can move focus to the heading after jumping to the section. */
-export function Section({ title, step, aside, children, id, className, focusHeading }: { title: ReactNode; step?: number; aside?: ReactNode; children: ReactNode; id?: string; className?: string; focusHeading?: boolean }) {
+/** With `focusHeading`, script can move focus to the heading. `viewHeading` names the view this heading stands for. */
+export function Section({ title, step, aside, children, id, className, focusHeading, viewHeading }: { title: ReactNode; step?: number; aside?: ReactNode; children: ReactNode; id?: string; className?: string; focusHeading?: boolean; viewHeading?: string }) {
   const headingId = id ? `${id}-heading` : undefined;
   return (
     <section className={`card ${className ?? ''}`} aria-labelledby={headingId} id={id}>
       <header className="card-head">
-        <h2 id={headingId} tabIndex={focusHeading ? -1 : undefined}>{step !== undefined && <span className="step-no" aria-hidden="true">{step}</span>}{title}</h2>
+        <h2 id={headingId} tabIndex={focusHeading ? -1 : undefined} data-view-heading={viewHeading}>{step !== undefined && <span className="step-no" aria-hidden="true">{step}</span>}{title}</h2>
         {aside}
       </header>
       {children}

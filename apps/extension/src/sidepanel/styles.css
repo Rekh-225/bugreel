@@ -73,6 +73,8 @@
 html { scroll-padding-bottom: 72px; }
 /* An outline, not a shadow: forced-colours mode keeps it. The offset separates it from the control's own fill. */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* A heading is focused only by script, after a view change. It shows where focus went, however it was caused. */
+h2:focus, [data-view-heading]:focus { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 /* One meaning per colour: red is a captured error (plus recording and Stop), amber a warning about the draft or a gap,
    teal the primary action and selection. */
 /* Chrome gives extension pages a default stylesheet (body: Segoe UI/Tahoma at 75%); set the body font explicitly. */
@@ -127,6 +129,8 @@ button.wide { flex: 1 1 100%; }
 .notice { display: flex; gap: 8px; align-items: flex-start; padding: 9px 11px; margin: 8px 0; border-radius: var(--radius-sm); background: var(--info-soft); border: 1px solid var(--line); color: var(--ink-2); font-size: 12.5px; }
 .notice > div { min-width: 0; overflow-wrap: anywhere; }
 .notice-icon { margin-top: 2px; color: var(--muted); }
+.notice-title { display: block; color: var(--ink); }
+.notice button { display: flex; margin-top: 8px; }
 .notice.warn { background: var(--warn-soft); border-color: var(--warn-line); }
 .notice.warn .notice-icon { color: var(--warn); }
 .notice.error { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 35%, transparent); color: var(--danger-text); }
@@ -174,8 +178,10 @@ button.wide { flex: 1 1 100%; }
 .history-open { flex: 1; min-width: 0; justify-content: space-between; text-align: left; padding: 9px 10px; gap: 10px; background: var(--surface-2); border-color: transparent; font-weight: 400; }
 .history-open:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-2); }
 .history-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.history-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
-.history-title strong { max-width: 100%; }
+.history-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.history-meta { overflow-wrap: anywhere; }
+.history-meta .badge { margin-left: 4px; }
+.nowrap { white-space: nowrap; }
 .history-cta { display: inline-flex; align-items: center; gap: 2px; color: var(--accent-text); font-weight: 600; font-size: 12.5px; flex: none; }
 .empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 18px 8px; text-align: center; }
 .empty-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--surface-2); color: var(--muted); margin-bottom: 4px; }
@@ -184,7 +190,8 @@ button.wide { flex: 1 1 100%; }
 .live { border-width: 1.5px; }
 .live.recording { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
 .live.paused { border-color: var(--warn-line); }
-.live-head { display: flex; align-items: center; gap: 10px; font-size: 17px; }
+.live-head { display: flex; align-items: center; gap: 10px; }
+.live-head h2 { font-size: 17px; }
 .pulse { position: relative; width: 12px; height: 12px; border-radius: 50%; background: var(--danger); flex: none; }
 .pulse::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--danger); opacity: 0; animation: ring 1.6s ease-out infinite; }
 .paused .pulse { background: var(--warn); }
@@ -194,7 +201,8 @@ button.wide { flex: 1 1 100%; }
 .timer { margin-left: auto; font: 600 17px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .controls > button:not(.wide) { flex: 1 1 0; }
-.stats { list-style: none; padding: 0; margin: 0 0 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.controls > .hint { flex: 1 1 100%; margin: 0; }
+.stats { list-style: none; padding: 0; margin: 0 0 10px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
 .stats li { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px; color: var(--muted); font-size: 11px; line-height: 1.25; }
 .stats strong { font-size: 18px; color: var(--ink); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .stats li.alert :is(strong, .icon) { color: var(--danger-text); }
@@ -215,7 +223,7 @@ button.wide { flex: 1 1 100%; }
 button.suggestion { max-width: 100%; justify-content: flex-start; min-height: 28px; margin: -4px 0 4px; padding: 3px 10px; border: 1px dashed var(--accent); border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 12px; }
 button.suggestion:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); filter: brightness(.98); }
 @media (max-width: 360px) {
-  .stats { grid-template-columns: repeat(2, 1fr); }
+  .stats:has(li:nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, 1fr); }
   .cta-text { display: none; }
   .history-open { padding: 9px 8px; }
 }
@@ -224,14 +232,16 @@ button.suggestion:hover:not(:disabled) { background: var(--accent-soft); border-
 .field input:focus, .field textarea:focus { border-color: var(--accent); }
 .timeline { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 2px; }
 .timeline li { border-radius: var(--radius-sm); }
-.step-row { display: grid; grid-template-columns: auto auto auto 1fr auto; align-items: start; gap: 8px; padding: 6px; border-radius: var(--radius-sm); cursor: pointer; }
+.step-row { display: grid; grid-template-columns: auto minmax(1.5em, auto) 1fr auto; align-items: start; gap: 8px; padding: 6px; border-radius: var(--radius-sm); cursor: pointer; }
 .step-row:hover { background: var(--surface-2); }
 .step-row input { margin: 3px 0 0; accent-color: var(--accent); }
-.step-icon { margin-top: 2px; color: var(--muted); }
+.step-num { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.step-text .badge { margin-left: 6px; }
 .step-text { overflow-wrap: anywhere; color: var(--ink); }
 .step-time { font: 11px/1.8 var(--mono); color: var(--muted); white-space: nowrap; }
-.timeline li.excluded .step-text { color: var(--muted); text-decoration: line-through; }
-.timeline li.excluded .step-no { background: var(--surface-2); color: var(--muted); }
+/* Left out is said in words and drawn as a dashed edge, like excluded evidence; the text stays fully readable. */
+.timeline li.excluded { border: 1px dashed var(--control); }
+.timeline li.excluded .step-row { padding: 5px; }
 .marker { display: flex; gap: 8px; align-items: flex-start; padding: 7px 8px; margin: 2px 0; font-size: 12.5px; }
 .marker .icon { margin-top: 2px; }
 .marker.gap { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
@@ -243,6 +253,8 @@ button.suggestion:hover:not(:disabled) { background: var(--accent-soft); border-
 /* --muted falls to 4.4:1 on the accent tint; the selected row uses the stronger secondary ink. */
 .evidence li.signature .step-time { color: var(--ink-2); }
 .evidence-head { display: flex; align-items: center; gap: 8px; }
+.inline-check.include { flex: none; min-height: 24px; }
+.evidence-meta { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 .evidence-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .kind { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 7px; background: var(--danger-soft); color: var(--danger-text); }
 .detail { display: block; margin: 6px 0 8px; padding: 6px 8px; border-radius: 6px; background: var(--surface-2); color: var(--ink-2); white-space: pre-wrap; max-height: 7.5em; overflow: auto; }

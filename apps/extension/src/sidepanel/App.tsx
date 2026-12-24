@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ActiveSummary, TabDescription } from '../shared/types';
 import { readActive, request } from './data';
 import { Home } from './Home';
-import { RecordingView } from './RecordingView';
+import { PAUSE_UNCONFIRMED, RESUME_UNCONFIRMED, RecordingView } from './RecordingView';
 import { ReviewView } from './ReviewView';
 import { Icon } from './ui';
 
@@ -47,13 +47,74 @@ function useActive() {
   return active;
 }
 
+/** How long a confirmation may take before its absence is worth announcing. */
+const CONFIRM_GRACE_MS = 1000;
+
+/** What to say about the recording, for the live region that outlives the views. Changes only: opening the panel
+ *  during a recording says nothing about its start. */
+function useRecordingAnnouncements(active: ActiveSummary | undefined) {
+  const [message, setMessage] = useState('');
+  const known = useRef<boolean | undefined>(undefined);
+  const paused = useRef(false);
+  const phase = active === undefined ? undefined
+    : !active ? 'idle'
+      : active.status === 'paused' ? (active.sourcePaused ? 'paused' : 'pausing')
+        : active.status === 'recording' ? (active.sourcePaused ? 'resuming' : 'recording')
+          : 'stopping';
+  useEffect(() => {
+    if (phase === undefined) return;
+    const before = known.current;
+    known.current = phase !== 'idle';
+    if (phase === 'idle') {
+      paused.current = false;
+      if (before) setMessage('Recording stopped.');
+      return;
+    }
+    if (before === false) setMessage('Recording started.');
+    if (phase === 'paused') setMessage('Recording paused.');
+    if (phase === 'recording' && paused.current) setMessage('Recording resumed.');
+    if (phase === 'paused' || phase === 'pausing') paused.current = true;
+    if (phase === 'recording') paused.current = false;
+    if (phase !== 'pausing' && phase !== 'resuming') return;
+    // A confirmation normally arrives at once, and then only the outcome is announced.
+    const timer = setTimeout(() => setMessage(phase === 'pausing' ? PAUSE_UNCONFIRMED : RESUME_UNCONFIRMED), CONFIRM_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [phase]);
+  return message;
+}
+
+/** Moves focus to the new view's heading when the view changes, so keyboard and screen reader users do not start
+ *  again from the top of the document. Nothing moves when the panel opens. `view` is `kind` or `kind:id`. */
+function useViewFocus(view: string | null) {
+  const previous = useRef<string | null>(null);
+  useEffect(() => {
+    if (view === null) return;
+    const from = previous.current;
+    previous.current = view;
+    if (from === null || from === view) return;
+    const main = document.querySelector('main')!;
+    const focus = () => {
+      const heading = main.querySelector<HTMLElement>(`[data-view-heading="${view.split(':')[0]}"]`);
+      if (!heading) return false;
+      window.scrollTo(0, 0);
+      heading.focus({ preventScroll: true });
+      return true;
+    };
+    if (focus()) return;
+    // The review's heading appears once its data has loaded.
+    const observer = new MutationObserver(() => { if (focus()) observer.disconnect(); });
+    observer.observe(main, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [view]);
+}
+
 /** The first-run notice. What the reader has to know before agreeing is in view; mechanics wait in one `details`, which
  *  is open when the screen is read again later. */
 function Onboarding({ onDone, revisiting }: { onDone: () => void; revisiting: boolean }) {
   return (
     <div className="onboarding stack" data-testid="onboarding">
       <section className="hero">
-        <h2 className="hero-title">Turn a bug into a report and a test draft</h2>
+        <h2 className="hero-title" tabIndex={-1} data-view-heading="privacy">Turn a bug into a report and a test draft</h2>
         <p className="muted">BugReel records one tab while you reproduce a bug, then helps you export a report, a JSON recording, and an editable Playwright draft.</p>
       </section>
 
@@ -119,6 +180,13 @@ export function App() {
     else if (active === null && lastActive) { setReviewing(lastActive); setLastActive(null); }
   }, [active, lastActive]);
   const finishOnboarding = () => { void chrome.storage.local.set({ onboarded: true }); setOnboarded(true); setShowingPrivacy(false); };
+  // Read in the same render that ends the recording, so Home does not show for a moment before the review.
+  const reviewId = active === null ? lastActive ?? reviewing : reviewing;
+  const announcement = useRecordingAnnouncements(active);
+  useViewFocus(onboarded === undefined || active === undefined ? null
+    : !onboarded || showingPrivacy ? 'privacy'
+      : active ? 'recording'
+        : reviewId ? `review:${reviewId}` : 'home');
 
   if (onboarded === undefined || active === undefined) return <main className="app" aria-busy="true" />;
   const privacy = <Onboarding onDone={finishOnboarding} revisiting={onboarded} />;
@@ -131,8 +199,9 @@ export function App() {
       {!onboarded ? privacy
         : active ? <RecordingView active={active} target={target} onStopped={id => setReviewing(id)} privacy={showingPrivacy ? privacy : null} onBack={() => setShowingPrivacy(false)} />
           : showingPrivacy ? privacy
-            : reviewing ? <ReviewView sessionId={reviewing} onClose={() => { setReviewing(null); void refresh(); }} />
+            : reviewId ? <ReviewView sessionId={reviewId} onClose={() => { setReviewing(null); void refresh(); }} />
               : <Home target={target} onOpen={setReviewing} />}
+      <p className="sr-only" aria-live="polite" data-testid="announcer">{announcement}</p>
     </main>
   );
 }

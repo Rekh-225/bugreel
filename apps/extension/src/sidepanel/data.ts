@@ -50,7 +50,11 @@ export async function loadSessionData(sessionId: string): Promise<SessionData | 
   };
 }
 
-export type HistoryEntry = { session: SessionRecord; steps: number };
+/** `title` is what the reviewer typed, and empty when they typed none. */
+export type HistoryEntry = { session: SessionRecord; steps: number; title: string };
+
+/** Sessions whose review this panel has shown, so Home does not report them as news. Held in memory only. */
+export const seenSessions = new Set<string>();
 
 /** Step counts of stopped sessions. Their events no longer change, so each session is read once per open panel. */
 const stepCounts = new Map<string, number>();
@@ -60,7 +64,8 @@ export async function loadHistory(): Promise<HistoryEntry[]> {
   return Promise.all((await listSessions()).map(async session => {
     const steps = stepCounts.get(session.id) ?? normalizeCapture(interactionsOf(await getEvents(session.id))).length;
     if (session.stoppedAt) stepCounts.set(session.id, steps);
-    return { session, steps };
+    const title = (await getReview(session.id))?.title.trim() ?? '';
+    return { session, steps, title };
   }));
 }
 
@@ -70,8 +75,11 @@ export function recordedMs(session: SessionRecord, now: number) {
   return Math.max(0, session.gaps.reduce((ms, gap) => ms - ((gap.endElapsedMs ?? total) - gap.startElapsedMs), total));
 }
 
+/** The start of every exported file name. Local time, like the times the panel shows. */
 export function baseName(session: SessionRecord) {
-  const stamp = session.startedAt.slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+  const started = new Date(session.startedAt);
+  const two = (value: number) => String(value).padStart(2, '0');
+  const stamp = `${started.getFullYear()}${two(started.getMonth() + 1)}${two(started.getDate())}-${two(started.getHours())}${two(started.getMinutes())}`;
   return `bugreel-${stamp}-${session.id.slice(0, 8)}`;
 }
 

@@ -257,5 +257,5 @@ test('the screenshot preview is created once per captured screenshot', async ({ 
 
 test('the typed-text switch explains what is saved, left out, and hidden', async ({ panel }) => {
   await skipOnboarding(panel);
-  await expect(panel.locator('.switch-row small')).toHaveText('Off by default. When on, text typed into ordinary fields is saved. Password fields are never recorded. The text in fields that look sensitive (email, phone, codes, payment, identifiers) is left out, based on how the page labels them. While this is off, values in page addresses are hidden too, except in addresses you open yourself.');
+  await expect(panel.locator('.switch-row small')).toHaveText('Off by default. When on, typed text is saved, except password fields (never recorded) and fields the page labels as sensitive: email, phone, codes, payment, identifiers. While off, values in page addresses are hidden too, except in addresses you open yourself.');
 });

@@ -339,12 +339,6 @@ This MVP is deliberately narrow:
 
 Deploying the Next.js UI to a serverless host does **not** turn the current application into a remote recording service. Its visible browser, active in-process state, writable local artifacts, and test subprocesses are part of the local architecture. A public tunnel also does not make the controlled browser appear on a visitor's device. Do not publicly expose the browser-control or paid-handoff endpoints unchanged.
 
-## Built with Devin
-
-BugReel was built with Devin Desktop during the Cognition Devin hackathon. The project owner defined the product concept, demonstration scenario, scope, priorities, and acceptance criteria, and manually validated the experience. Devin implemented the application, browser instrumentation, evidence pipeline, deterministic generator, replay runner, UI, and automated verification.
-
-The optional cloud handoff is a separate product feature: it supplies a coding agent with reproducible evidence rather than asking an LLM to invent the recording or the test.
-
 ## License
 
 [MIT](LICENSE) © 2026 Rehan Khaliq

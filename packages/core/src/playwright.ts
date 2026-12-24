@@ -1,5 +1,5 @@
 import type { BugReelRecording, RecordingAction } from './recording';
-import { networkSignatureTarget, signatureText, triggerActionIndex } from './recording';
+import { exceptionMatch, networkSignatureTarget, signatureText, triggerActionIndex } from './recording';
 import { comment, literal, locatorSource, plain } from './source';
 
 const I2 = '  ';
@@ -93,8 +93,18 @@ export function generatePlaywright(recording: BugReelRecording): string {
       setup.push(comment(`Recorded failure: a console.${type} message containing the text below.`, I4), `${I4}const consoleMessages: string[] = [];`, `${I4}page.on('console', message => { if (message.type() === ${literal(type)}) consoleMessages.push(message.text()); });`);
       checks.push(`${I4}await expect.poll(() => consoleMessages.some(text => text.includes(${literal(text)})), { message: ${literal(`Expected the recorded console.${type} message`)} }).toBe(true);`);
     } else {
-      setup.push(comment('Recorded failure: an uncaught exception containing the text below.', I4), `${I4}const pageErrors: string[] = [];`, `${I4}page.on('pageerror', error => pageErrors.push(error.message));`);
-      checks.push(`${I4}await expect.poll(() => pageErrors.some(text => text.includes(${literal(text)})), { message: 'Expected the recorded uncaught exception' }).toBe(true);`);
+      // The recorded text is V8's exception header ("TypeError: message", or the bare value for non-Error throws).
+      // Playwright splits that header into error.name and error.message, so the draft rebuilds it the same way. A
+      // complete recorded text must equal the observed first line (Chrome records only the first line), so neither
+      // "RangeError: x" nor "Error: x and more" satisfies a recorded "Error: x". Partial texts match as far as known.
+      const match = exceptionMatch(failure.message);
+      const predicate = match === 'exact' ? `text === ${literal(text)} || text.startsWith(${literal(`${text}\n`)})` : `text.${match === 'prefix' ? 'startsWith' : 'includes'}(${literal(text)})`;
+      setup.push(
+        comment(`Recorded failure: an uncaught exception ${match === 'exact' ? 'whose first line is exactly' : match === 'prefix' ? 'starting with' : 'containing'} the text below (error name and message, as Chrome reports it).`, I4),
+        `${I4}const pageErrors: string[] = [];`,
+        `${I4}page.on('pageerror', error => pageErrors.push(error.name ? error.name + ': ' + error.message : error.message));`,
+      );
+      checks.push(`${I4}await expect.poll(() => pageErrors.some(text => ${predicate}), { message: 'Expected the recorded uncaught exception' }).toBe(true);`);
     }
   }
 

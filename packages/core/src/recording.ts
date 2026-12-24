@@ -277,6 +277,28 @@ export function signatureText(message: string) {
 }
 
 /**
+ * Whether a draft can observe an uncaught exception's recorded text. Chrome reports the exception as V8's header
+ * ("TypeError: message", or the bare thrown value). Playwright's pageerror splits that text at the first ':' and drops
+ * the character after it, so text whose first ':' is not followed by a space (a thrown "a:b" or "https://…" string)
+ * cannot be rebuilt as error.name + ': ' + error.message and gets no generated assertion.
+ */
+export function exceptionTextReplayable(message: string) {
+  const index = message.indexOf(':');
+  return index === -1 || message[index + 1] === ' ';
+}
+
+/**
+ * How strictly a draft can match an exception. `exact`: the recorded text is complete and unaltered, so the observed
+ * first line must equal it. `prefix`: only the start is known (redaction, truncation, or a URL that sanitization may
+ * have normalized). `contains`: redaction removed the start, so only an inner fragment is known.
+ */
+export function exceptionMatch(message: string): 'exact' | 'prefix' | 'contains' {
+  const text = signatureText(message);
+  if (text === null || !message.startsWith(text)) return 'contains';
+  return text === message && !/https?:\/\//i.test(message) ? 'exact' : 'prefix';
+}
+
+/**
  * Origin and pathname a network failure assertion must match. Redacted placeholders are never treated as
  * executable values, so a URL whose origin or path was redacted yields no target.
  */
@@ -337,9 +359,13 @@ export function buildRecording(input: RecordingInput): BugReelRecording {
   let assertion: 'failure-signature' | 'none' = 'none';
   if (failureItem) {
     if ((failureItem.kind === 'console' || failureItem.kind === 'exception') && !signatureText(failureItem.message)) notes.push('The selected console evidence is too redacted to assert on. Add an assertion manually.');
+    else if (failureItem.kind === 'exception' && !exceptionTextReplayable(failureItem.message)) notes.push('The selected exception text contains a ":" that Playwright\'s pageerror event does not preserve, so no assertion was generated. Add an assertion manually.');
     else if ((failureItem.kind === 'http' || failureItem.kind === 'transport') && !networkSignatureTarget(failureItem.url)) notes.push('The selected network evidence has no usable http(s) URL to assert on (its path may contain redacted values, which are not executable). Add an assertion manually.');
     else assertion = 'failure-signature';
   } else notes.push('No failure evidence was selected, so the draft contains no assertion. Add one that checks the reported actual behaviour.');
+  if (assertion === 'failure-signature' && failureItem?.kind === 'exception' && exceptionMatch(failureItem.message) !== 'exact') {
+    notes.push('The recorded exception text was redacted, shortened, or contains a URL, so the assertion only checks part of it; a different exception sharing that text would also satisfy it.');
+  }
   if (assertion === 'failure-signature') notes.push('The generated assertion checks that the selected failure still occurs. It passes while the bug is present; it is not a fix verification.');
 
   const stoppedAt = session.stoppedAt;

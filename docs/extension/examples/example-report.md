@@ -4,13 +4,13 @@
 
 | Field | Value |
 | --- | --- |
-| Recorded | 2026-12-24T08:33:10.959Z (2 s) |
+| Recorded | 2026-12-24T12:14:10.399Z (2 s) |
 | Recording status | Completed |
 | Start URL | `http://127.0.0.1:4173/app.html` |
 | Viewport | 1200 × 900 |
 | Browser | Chromium 153 |
 | Typed values | Not recorded; placeholders are used |
-| Recording ID | `1c79422a-a11e-4109-8b40-c8f4e564fc60` |
+| Recording ID | `bb88817f-f0b8-4af9-96ab-176e592fef55` |
 
 ## Expected behaviour
 
@@ -48,7 +48,7 @@ An error banner appears and POST /api/fail returns 500.
 
 ## Screenshot
 
-`bugreel-20261224-0833-1c79422a-screenshot.png` (1200 × 900, captured 2026-12-24T08:33:13.154Z). Screenshot pixels are not redacted.
+`bugreel-20261224-1314-bb88817f-screenshot.png` (1200 × 900, captured 2026-12-24T12:14:12.706Z). Screenshot pixels are not redacted.
 
 ## Required configuration
 

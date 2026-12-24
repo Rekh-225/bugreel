@@ -5,13 +5,13 @@
     "name": "BugReel Chrome extension",
     "version": "0.1.0"
   },
-  "exportedAt": "2026-12-24T08:33:13.496Z",
+  "exportedAt": "2026-12-24T12:14:13.243Z",
   "session": {
-    "id": "1c79422a-a11e-4109-8b40-c8f4e564fc60",
+    "id": "bb88817f-f0b8-4af9-96ab-176e592fef55",
     "status": "completed",
-    "startedAt": "2026-12-24T08:33:10.959Z",
-    "stoppedAt": "2026-12-24T08:33:13.192Z",
-    "durationMs": 2233,
+    "startedAt": "2026-12-24T12:14:10.399Z",
+    "stoppedAt": "2026-12-24T12:14:12.880Z",
+    "durationMs": 2481,
     "interruption": null,
     "typedValuesRecorded": false,
     "browser": "Chromium 153"
@@ -32,17 +32,17 @@
   },
   "actions": [
     {
-      "id": "00282f8c-ae29-468d-88f2-21770c583ff8",
-      "timestamp": "2026-12-24T08:33:10.959Z",
+      "id": "2d6babb3-f082-444c-8d46-b0ced91c8458",
+      "timestamp": "2026-12-24T12:14:10.399Z",
       "elapsedMs": 0,
       "type": "goto",
       "url": "http://127.0.0.1:4173/app.html",
       "label": "Open /app.html"
     },
     {
-      "id": "23d723c5-3f8a-4139-b955-eed3bb036e0e",
-      "timestamp": "2026-12-24T08:33:11.074Z",
-      "elapsedMs": 115,
+      "id": "69e682dc-590a-45a9-a89b-659b31b1dab4",
+      "timestamp": "2026-12-24T12:14:10.568Z",
+      "elapsedMs": 169,
       "type": "fill",
       "selector": {
         "kind": "role",
@@ -55,9 +55,9 @@
       "configKey": "BUGREEL_VALUE_1"
     },
     {
-      "id": "8ee1b4d2-68ac-4d1a-97c0-ae8a021a45bc",
-      "timestamp": "2026-12-24T08:33:11.087Z",
-      "elapsedMs": 128,
+      "id": "25107550-3c09-46f9-9932-925e2e376595",
+      "timestamp": "2026-12-24T12:14:10.593Z",
+      "elapsedMs": 194,
       "type": "fill",
       "selector": {
         "kind": "label",
@@ -69,9 +69,9 @@
       "configKey": "BUGREEL_VALUE_2"
     },
     {
-      "id": "2d7ee557-025c-43a4-b1ca-8d1f37e9b035",
-      "timestamp": "2026-12-24T08:33:11.087Z",
-      "elapsedMs": 128,
+      "id": "2506852e-0273-4d9c-8fbc-5be999bb9868",
+      "timestamp": "2026-12-24T12:14:10.605Z",
+      "elapsedMs": 206,
       "type": "select",
       "selector": {
         "kind": "role",
@@ -84,9 +84,9 @@
       "configKey": "BUGREEL_VALUE_3"
     },
     {
-      "id": "986e4d40-fd3d-4e7b-a2ba-9bfeb7cc212f",
-      "timestamp": "2026-12-24T08:33:11.106Z",
-      "elapsedMs": 147,
+      "id": "d2b8dc6c-8248-45b4-a75f-867a30132270",
+      "timestamp": "2026-12-24T12:14:11.625Z",
+      "elapsedMs": 1226,
       "type": "click",
       "selector": {
         "kind": "role",
@@ -97,9 +97,9 @@
       "label": "Click Accept terms"
     },
     {
-      "id": "8373dc61-2471-4f6a-b741-38bad393e907",
-      "timestamp": "2026-12-24T08:33:12.120Z",
-      "elapsedMs": 1161,
+      "id": "327f13ba-d14f-4830-b278-1e025bcbe255",
+      "timestamp": "2026-12-24T12:14:11.652Z",
+      "elapsedMs": 1253,
       "type": "click",
       "selector": {
         "kind": "testId",
@@ -112,12 +112,12 @@
   "evidence": {
     "console": [
       {
-        "id": "7bdc5df4-5579-4373-8bd9-23789b14b130",
+        "id": "aa1d44c1-2f33-404c-bba1-344a19eaa9d0",
         "kind": "console",
         "consoleType": "error",
         "message": "Checkout failed: ORDER_SUBMISSION_FAILED for user [REDACTED:email]",
-        "timestamp": "2026-12-24T08:33:12.181Z",
-        "elapsedMs": 1222,
+        "timestamp": "2026-12-24T12:14:11.721Z",
+        "elapsedMs": 1322,
         "url": "http://127.0.0.1:4173/app.html",
         "line": 29,
         "column": 11,
@@ -128,29 +128,29 @@
     ],
     "network": [
       {
-        "id": "ca9448ef-81d5-4d34-8428-d247cc812998",
+        "id": "80fc6044-9c8a-413b-b894-5eaaff805653",
         "kind": "http",
         "method": "POST",
         "url": "http://127.0.0.1:4173/api/fail",
         "status": 500,
         "statusText": "Internal Server Error",
         "resourceType": "Fetch",
-        "timestamp": "2026-12-24T08:33:12.180Z",
-        "elapsedMs": 1221
+        "timestamp": "2026-12-24T12:14:11.720Z",
+        "elapsedMs": 1321
       }
     ],
     "failureSignature": {
-      "evidenceId": "ca9448ef-81d5-4d34-8428-d247cc812998",
+      "evidenceId": "80fc6044-9c8a-413b-b894-5eaaff805653",
       "kind": "http"
     }
   },
   "screenshot": {
-    "fileName": "bugreel-20261224-0833-1c79422a-screenshot.png",
+    "fileName": "bugreel-20261224-1314-bb88817f-screenshot.png",
     "mimeType": "image/png",
     "width": 1200,
     "height": 900,
     "byteLength": 27088,
-    "capturedAt": "2026-12-24T08:33:13.154Z",
+    "capturedAt": "2026-12-24T12:14:12.706Z",
     "pixelsRedacted": false
   },
   "unsupportedSteps": [],

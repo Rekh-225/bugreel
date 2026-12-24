@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConsoleItem, NetworkItem } from '../../../../packages/core/src/index';
+import { putReview } from '../shared/db';
 import type { ReviewRecord } from '../shared/types';
-import { baseName, buildExport, copyText, download, formatDuration, formatElapsed, formatTime, loadSessionData, request, saveReview, type SessionData } from './data';
+import { baseName, buildExport, copyText, download, formatDuration, formatElapsed, formatTime, loadSessionData, request, type SessionData } from './data';
 import { ConfirmButton, Icon, Notice, Section, StatusBadge, actionIcon, plural, useScreenshotUrl, useToast, type IconName } from './ui';
 
 type Evidence = (ConsoleItem | NetworkItem) & { label: string; detail: string; icon: IconName };
@@ -48,29 +49,37 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
     return () => clearInterval(timer);
   }, [settling]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Saves the review and shows the outcome. Never rejects: export and Back continue from what is on screen. */
+  /** Saves the review and shows the outcome. Never rejects: export continues from what is on screen. */
   async function store(next: ReviewRecord) {
     clearTimeout(saveTimer.current);
     let reason: string | null = null;
-    try { if (!await saveReview(next)) reason = 'this session was deleted.'; } catch (cause) { reason = cause instanceof Error ? cause.message : 'the browser could not store it.'; }
-    if (unsaved.current && unsaved.current !== next) return; // a newer edit reports its own outcome
+    try { if (!await putReview(next)) reason = 'this session was deleted.'; } catch (cause) { reason = cause instanceof Error ? cause.message : 'the browser could not store it.'; }
+    if (unsaved.current && unsaved.current !== next) return reason === null; // a newer edit reports its own outcome
     if (reason === null) unsaved.current = null;
     setSave(reason === null ? { state: 'saved' } : { state: 'failed', reason });
+    return reason === null;
   }
 
-  // An edit still waiting for its timer is saved when the view goes away or the panel is hidden or closed.
+  // An edit still waiting for its timer is saved when the view goes away or the panel is hidden or closed. A document
+  // that is going away may not live long enough to finish a transaction, so the worker gets the same record as well.
   useEffect(() => {
     const flush = () => { if (unsaved.current) void store(unsaved.current); };
-    const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); };
+    const handOver = () => {
+      if (unsaved.current) void request({ type: 'saveReview', review: unsaved.current }).catch(() => undefined);
+      flush();
+    };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') handOver(); };
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', flush);
-    return () => { document.removeEventListener('visibilitychange', onVisibility); window.removeEventListener('pagehide', flush); flush(); };
+    window.addEventListener('pagehide', handOver);
+    return () => { document.removeEventListener('visibilitychange', onVisibility); window.removeEventListener('pagehide', handOver); flush(); };
   }, []);
 
   function update(patch: Partial<ReviewRecord>) {
     if (!review) return;
-    const next = { ...review, ...patch };
+    const next = { ...review, ...patch, updatedAt: new Date().toISOString() };
     setReview(next);
+    // Chrome drops a message from a closing document if the worker still has to start, so wake it when an edit begins.
+    if (save.state !== 'saving') void request({ type: 'getActive' }).catch(() => undefined);
     setSave({ state: 'saving' });
     unsaved.current = next;
     clearTimeout(saveTimer.current);
@@ -106,6 +115,11 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
 
   async function flushReview() {
     if (review) await store(unsaved.current ?? review);
+  }
+
+  /** Leaves the review. A failure that is not on screen yet keeps it open once, so an edit is never lost unseen. */
+  async function leave() {
+    if (save.state === 'failed' || !unsaved.current || await store(unsaved.current)) onClose();
   }
 
   const FILES: Record<ExportKind, string> = { markdown: `${name}-report.md`, json: `${name}.recording.json`, playwright: `${name}.spec.ts`, screenshot: bundle?.value?.screenshotName ?? `${name}-screenshot.png` };
@@ -151,7 +165,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
 
   return (
     <div className="stack review-page">
-      <button className="ghost sm back" onClick={() => { void flushReview().then(onClose); }} data-testid="back"><Icon name="back" />Session history</button>
+      <button className="ghost sm back" onClick={() => { void leave(); }} data-testid="back"><Icon name="back" />Session history</button>
 
       <section className="card summary" aria-labelledby="review-heading">
         <header className="card-head">

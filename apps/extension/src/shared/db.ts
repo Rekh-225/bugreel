@@ -86,10 +86,13 @@ export const getEvents = (sessionId: string) => transaction(['events'], 'readonl
   .then(records => records.sort((a, b) => (a.key ?? 0) - (b.key ?? 0)));
 
 export const getReview = (sessionId: string) => transaction(['reviews'], 'readonly', tx => request<ReviewRecord | undefined>(tx.objectStore('reviews').get(sessionId)));
-/** Saves review text only while its session exists, so a delayed save after deletion cannot recreate an orphan. Resolves false if skipped. */
-export const putReview = (review: ReviewRecord) => transaction(['sessions', 'reviews'], 'readwrite', async tx => {
+/** Saves review text only while its session exists, so a delayed save after deletion cannot recreate an orphan. Resolves false if skipped.
+ *  With `keepNewer`, a stored review from a later edit is left alone, so a save that arrives late cannot undo it. */
+export const putReview = (review: ReviewRecord, { keepNewer = false } = {}) => transaction(['sessions', 'reviews'], 'readwrite', async tx => {
   if (await request(tx.objectStore('sessions').count(review.sessionId)) === 0) return false;
-  tx.objectStore('reviews').put(review);
+  const reviews = tx.objectStore('reviews');
+  if (keepNewer && ((await request<ReviewRecord | undefined>(reviews.get(review.sessionId)))?.updatedAt ?? '') > review.updatedAt) return true;
+  reviews.put(review);
   return true;
 });
 

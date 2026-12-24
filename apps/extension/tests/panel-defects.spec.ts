@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { activeState, expect, readDb, sendToWorker, test } from './fixtures/extension';
+import { activeState, expect, readDb, sendToWorker, stopServiceWorker, test } from './fixtures/extension';
 import { downloadText, skipOnboarding, startRecording, stopRecording } from './fixtures/panel';
 
 const PRIVACY = { name: 'Privacy & permissions' };
@@ -61,6 +61,51 @@ for (const event of ['visibilitychange', 'pagehide'] as const) {
   });
 }
 
+for (const how of ['closed', 'reloaded'] as const) {
+  test(`an edit made just before the panel is ${how} is saved`, async ({ context, extensionId, panel }) => {
+    await openReview(panel);
+    const other = await context.newPage();
+    await other.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await typeUnsavedTitle(panel, 'Typed just before closing');
+    if (how === 'closed') await panel.close(); else await panel.reload();
+    await expect.poll(async () => (await readDb(other)).reviews.map(review => review.title)).toEqual(['Typed just before closing']);
+  });
+}
+
+for (const how of ['closed', 'reloaded'] as const) {
+  test(`with a sleeping worker, an edit the panel cannot write before it is ${how} is saved by the worker`, async ({ context, extensionId, panel }) => {
+    await openReview(panel);
+    const other = await context.newPage();
+    await other.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await failReviewWrites(panel);
+    const browser = await context.browser()!.newBrowserCDPSession();
+    const workerRunning = async () => (await browser.send('Target.getTargets')).targetInfos.some(target => target.type === 'service_worker');
+    expect(await workerRunning()).toBe(true);
+    await stopServiceWorker(context, other);
+    await expect.poll(workerRunning).toBe(false);
+    await typeUnsavedTitle(panel, 'Saved by the worker');
+    if (how === 'closed') await panel.close(); else await panel.reload();
+    await expect.poll(async () => (await readDb(other)).reviews.map(review => review.title)).toEqual(['Saved by the worker']);
+  });
+}
+
+test('the worker saves only well-formed reviews of existing sessions and never replaces a later edit', async ({ panel }) => {
+  await openReview(panel);
+  await panel.getByTestId('title').fill('Stored title');
+  await expect(bar(panel)).toContainText('Saved locally.');
+  const [stored] = (await readDb(panel)).reviews;
+  const send = (review: unknown) => sendToWorker(panel, { type: 'saveReview', review });
+  for (const bad of [null, { ...stored, sessionId: 'x' }, { ...stored, title: 5 }, { ...stored, notes: 'n'.repeat(5001) }, { ...stored, excludedActionIds: [1] }, { ...stored, updatedAt: 'later' }]) await expect(send(bad)).rejects.toThrow('Unsupported request.');
+  await send({ ...stored, title: 'Late message', updatedAt: new Date(Date.parse(stored.updatedAt) - 1).toISOString() });
+  expect((await readDb(panel)).reviews).toEqual([stored]);
+  const updatedAt = new Date(Date.parse(stored.updatedAt) + 1).toISOString();
+  await send({ ...stored, title: 'Later edit', updatedAt, extra: 'dropped' });
+  expect((await readDb(panel)).reviews).toEqual([{ ...stored, title: 'Later edit', updatedAt }]);
+  await sendToWorker(panel, { type: 'deleteSession', sessionId: stored.sessionId });
+  expect(await send(stored)).toBe(false);
+  expect((await readDb(panel)).reviews).toEqual([]);
+});
+
 test('the privacy view keeps the recording state, elapsed time, and live counts', async ({ panel, site }) => {
   await skipOnboarding(panel);
   await startRecording(panel);
@@ -90,7 +135,7 @@ test('the privacy view keeps the recording state, elapsed time, and live counts'
   await expect(panel.getByRole('button', { name: 'Back to recording' })).toHaveCount(0);
 });
 
-test('a failed review save is reported and does not block export or leaving', async ({ context, panel }) => {
+test('a failed review save is reported and does not block export', async ({ context, panel }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openReview(panel);
   const restore = await failReviewWrites(panel);
@@ -108,10 +153,25 @@ test('a failed review save is reported and does not block export or leaving', as
   await expect(bar(panel)).toContainText('Saved locally.');
   await expect(alert).toHaveCount(0);
   expect((await readDb(panel)).reviews).toMatchObject([{ title: 'Kept in memory', expected: 'Saving works again' }]);
+});
 
+test('Back stays once to show a save failure that was not on screen yet', async ({ panel }) => {
+  await openReview(panel);
+  await failReviewWrites(panel);
+  await typeUnsavedTitle(panel, 'Fails on Back');
+  await expect(bar(panel).getByRole('alert')).toHaveCount(0);
+  await panel.getByTestId('back').click();
+  await expect(bar(panel).getByRole('alert')).toContainText('Not saved: Browser storage is full.');
+  await expect(panel.getByTestId('title')).toHaveValue('Fails on Back');
+  await panel.getByTestId('back').click();
+  await expect(panel.getByTestId('history-item')).toHaveCount(1);
+});
+
+test('Back leaves at once when the save failure is already on screen', async ({ panel }) => {
+  await openReview(panel);
   await failReviewWrites(panel);
   await panel.getByTestId('title').fill('Cannot be saved');
-  await expect(alert).toBeVisible();
+  await expect(bar(panel).getByRole('alert')).toBeVisible();
   await panel.getByTestId('back').click();
   await expect(panel.getByTestId('history-item')).toHaveCount(1);
 });

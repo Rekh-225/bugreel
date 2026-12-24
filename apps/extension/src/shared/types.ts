@@ -92,7 +92,8 @@ export type PanelRequest =
   | { type: 'captureScreenshot' }
   | { type: 'deleteScreenshot'; sessionId: string }
   | { type: 'deleteSession'; sessionId: string }
-  | { type: 'describeTab'; tabId: number };
+  | { type: 'describeTab'; tabId: number }
+  | { type: 'saveReview'; review: ReviewRecord };
 
 export type TabDescription = { tabId: number; url: string | null; title: string | null; supported: boolean; reason?: string };
 export type ActiveSummary = { sessionId: string; tabId: number; origin: string; status: ActiveRecording['status']; sourcePaused: boolean; startedAt: string } | null;

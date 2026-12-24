@@ -2,7 +2,7 @@ import {
   buildRecording, generateMarkdown, generatePlaywright, normalizeCapture, validateRecording,
   type Action, type BugReelRecording, type ConsoleItem, type NetworkItem, type RecordedEvent, type UnsupportedStep,
 } from '../../../../packages/core/src/index';
-import { getEvents, getReview, getScreenshot, getSession, listSessions, putReview } from '../shared/db';
+import { getEvents, getReview, getScreenshot, getSession, listSessions } from '../shared/db';
 import type { ActiveSummary, EventRecord, PanelRequest, PanelResponse, ReviewRecord, ScreenshotRecord, SessionRecord } from '../shared/types';
 
 export async function request<T>(message: PanelRequest): Promise<T> {
@@ -69,8 +69,6 @@ export function recordedMs(session: SessionRecord, now: number) {
   const total = now - Date.parse(session.startedAt);
   return Math.max(0, session.gaps.reduce((ms, gap) => ms - ((gap.endElapsedMs ?? total) - gap.startElapsedMs), total));
 }
-
-export const saveReview = (review: ReviewRecord) => putReview({ ...review, updatedAt: new Date().toISOString() });
 
 export function baseName(session: SessionRecord) {
   const stamp = session.startedAt.slice(0, 16).replace(/[-:]/g, '').replace('T', '-');

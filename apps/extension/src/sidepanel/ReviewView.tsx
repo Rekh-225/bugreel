@@ -16,6 +16,14 @@ function describeEvidence(item: ConsoleItem | NetworkItem): Evidence {
 
 const pathOf = (url: string) => { try { return new URL(url).pathname; } catch { return url; } };
 
+const scrollBehavior = (): ScrollBehavior => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+
+/** Jumps to the Export section and moves focus to its heading, so the next Tab is inside it. */
+function goToExport() {
+  document.getElementById('export')?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
+  document.getElementById('export-heading')?.focus({ preventScroll: true });
+}
+
 /** A factual one-line title derived from the selected failure signature (never claims a cause). */
 export function titleFor(item: Evidence | undefined) {
   if (!item) return null;
@@ -37,6 +45,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   /** The latest edit until storage confirms it. */
   const unsaved = useRef<ReviewRecord | null>(null);
   const screenshotUrl = useScreenshotUrl(data?.screenshot);
+  const includeShot = useRef<HTMLInputElement>(null);
   const toast = useToast();
 
   const reload = () => loadSessionData(sessionId).then(next => { setData(next ?? null); if (next) setReview(current => current ?? next.review); });
@@ -147,6 +156,17 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Copy failed.'); }
   }
 
+  /** Shows the screenshot section and focuses its include switch. A preview taller than the panel would push the switch
+   *  out of view, so then the switch itself is what gets scrolled to. */
+  function goToScreenshot() {
+    const section = document.getElementById('screenshot');
+    const toggle = includeShot.current;
+    if (!section || !toggle) return;
+    const fits = section.offsetHeight <= innerHeight - 72;
+    (fits ? section : toggle).scrollIntoView({ behavior: scrollBehavior(), block: fits ? 'start' : 'center' });
+    toggle.focus({ preventScroll: true });
+  }
+
   async function discardScreenshot() {
     try { await request({ type: 'deleteScreenshot', sessionId }); setReview(value => value && { ...value, includeScreenshot: false }); await reload(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not discard the screenshot.'); }
   }
@@ -156,12 +176,8 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
   }
 
   const playwright = bundle?.value?.recording.playwright;
-  const formats: { kind: ExportKind; icon: IconName; title: string; text: string; testId: string; disabled: boolean }[] = [
-    { kind: 'markdown', icon: 'file', title: 'Markdown report', text: 'For an issue tracker or a pull request.', testId: 'export-markdown', disabled: !bundle?.value },
-    { kind: 'playwright', icon: 'code', title: 'Playwright draft', text: 'Editable test; review before running.', testId: 'export-playwright', disabled: !bundle?.value },
-    { kind: 'json', icon: 'braces', title: 'JSON recording', text: 'Complete, versioned data (schema v1).', testId: 'export-json', disabled: !bundle?.value },
-    { kind: 'screenshot', icon: 'image', title: 'Screenshot', text: bundle?.value?.screenshotName ? 'PNG, as captured.' : 'Capture and include one first.', testId: 'export-screenshot', disabled: !bundle?.value?.screenshotName },
-  ];
+  const shot = !data.screenshot ? 'none' : review.includeScreenshot ? 'included' : 'excluded';
+  const describedBy = playwright ? 'draft-unverified' : undefined;
 
   return (
     <div className="stack review-page">
@@ -180,7 +196,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
         <ul className="chips" aria-label="Summary">
           <li><Icon name="list" size={13} />{plural(includedSteps, 'step')}</li>
           <li className={evidence.length ? 'alert' : ''}><Icon name="alert" size={13} />{plural(evidence.length, 'error')}</li>
-          <li><Icon name="image" size={13} />{data.screenshot ? 'Screenshot' : 'No screenshot'}</li>
+          <li data-testid="screenshot-chip"><Icon name="image" size={13} />{{ none: 'No screenshot', included: 'Screenshot', excluded: 'Screenshot not included' }[shot]}</li>
         </ul>
         {session.interruption && <Notice tone="warn" testId="interruption">{session.interruption.message}</Notice>}
         {session.notes.map(note => <Notice key={note}>{note}</Notice>)}
@@ -275,43 +291,70 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
             <img className="shot" src={screenshotUrl} alt="Captured screenshot of the recorded tab" data-testid="screenshot-preview" />
             <Notice tone="warn">Text filtering does not apply to images. Check the screenshot for personal or confidential information before including it.</Notice>
             <div className="row between">
-              <label className="switch-row compact"><input type="checkbox" role="switch" className="switch" data-testid="include-screenshot" checked={review.includeScreenshot} onChange={event => update({ includeScreenshot: event.target.checked })} /><span className="switch-title">Include screenshot in export</span></label>
+              <label className="switch-row compact"><input ref={includeShot} type="checkbox" role="switch" className="switch" data-testid="include-screenshot" checked={review.includeScreenshot} onChange={event => update({ includeScreenshot: event.target.checked })} /><span className="switch-title">Include screenshot in export</span></label>
               <ConfirmButton label="Discard screenshot" confirmLabel="Confirm discard" onConfirm={discardScreenshot} testId="discard-screenshot" />
             </div>
           </>
         ) : <p className="muted small" data-testid="no-screenshot">No screenshot. Screenshots can only be captured while recording.</p>}
       </Section>
 
-      <Section id="export" step={5} title="Export">
+      <Section id="export" step={5} title="Export" focusHeading>
+        <p className="small export-summary" data-testid="export-summary">
+          This report includes {includedSteps} of {plural(data.actions.length, 'step')} and {evidence.length ? `${includedEvidence} of ${plural(evidence.length, 'error')}` : 'no errors'}. Screenshot {shot === 'included' ? 'included' : 'not included'}.
+        </p>
         {bundle?.error && <Notice tone="error" role="alert">{bundle.error}</Notice>}
-        {playwright && (
-          <div className={`draft-status ${playwright.status}`} data-testid="draft-status">
-            <p><strong>Playwright draft: {playwright.status === 'draft' ? 'unverified draft' : 'incomplete, unverified draft'}.</strong> BugReel does not run exported tests and does not confirm that the bug reproduces.</p>
-            <details className="notes-toggle" open={playwright.status === 'incomplete'}>
-              <summary>Before you run it ({plural(playwright.notes.length, 'note')})</summary>
-              <ul className="small notes">{playwright.notes.map(note => <li key={note}>{note}</li>)}</ul>
-            </details>
+        <div className="exports">
+          <div className="export-row">
+            <h3><Icon name="file" />Markdown report</h3>
+            <p className="export-text">For an issue tracker or a pull request.</p>
+            <div className="export-actions">
+              <button className="primary sm" data-testid="copy-markdown" disabled={!bundle?.value} onClick={() => copy('markdown')}><Icon name="copy" />Copy report</button>
+              <button className="sm" data-testid="export-markdown" aria-label="Download Markdown report" disabled={!bundle?.value} onClick={() => exportFile('markdown')}><Icon name="download" />Download</button>
+            </div>
           </div>
-        )}
-        <div className="formats">
-          {formats.map(format => (
-            <button key={format.kind} className="format" data-testid={format.testId} onClick={() => exportFile(format.kind)} disabled={format.disabled}>
-              <span className="format-icon"><Icon name={format.icon} size={18} /></span>
-              <span className="format-text"><strong>{format.title}</strong><span className="muted small">{format.text}</span><span className="file ellipsis">{FILES[format.kind]}</span></span>
-              <Icon name="download" className="format-go" />
-            </button>
-          ))}
+
+          <div className="export-row">
+            <h3><Icon name="code" />Playwright draft</h3>
+            {playwright && (
+              <div className={`draft-status ${playwright.status}`}>
+                <p id="draft-unverified" data-testid="draft-status"><strong>Playwright draft: {playwright.status === 'draft' ? 'unverified draft' : 'incomplete, unverified draft'}.</strong> BugReel does not run exported tests and does not confirm that the bug reproduces.</p>
+                {/* The note that makes a draft incomplete is always the first one, so it stays in view. */}
+                {playwright.status === 'incomplete' && <p className="first-note" data-testid="draft-first-note"><Icon name="alert" size={14} /><span>{playwright.notes[0]}</span></p>}
+                <details className="notes-toggle" data-testid="draft-notes">
+                  <summary>Before you run it ({plural(playwright.notes.length, 'note')})</summary>
+                  <ul className="small notes">{playwright.notes.map(note => <li key={note}>{note}</li>)}</ul>
+                </details>
+              </div>
+            )}
+            <div className="export-actions">
+              <button className="sm" data-testid="copy-playwright" aria-describedby={describedBy} disabled={!bundle?.value} onClick={() => copy('playwright')}><Icon name="copy" />Copy draft</button>
+              <button className="sm" data-testid="export-playwright" aria-label="Download Playwright draft" aria-describedby={describedBy} disabled={!bundle?.value} onClick={() => exportFile('playwright')}><Icon name="download" />Download</button>
+            </div>
+            {bundle?.value && (
+              <details className="preview">
+                <summary>Preview Playwright draft</summary>
+                <pre className="code" data-testid="playwright-preview">{bundle.value.playwright}</pre>
+              </details>
+            )}
+          </div>
+
+          <div className="export-row">
+            <h3><Icon name="braces" />JSON recording</h3>
+            <p className="export-text">Complete, versioned data (schema v1).</p>
+            <div className="export-actions">
+              <button className="sm" data-testid="export-json" aria-label="Download JSON recording" disabled={!bundle?.value} onClick={() => exportFile('json')}><Icon name="download" />Download</button>
+            </div>
+          </div>
+
+          <div className="export-row">
+            <h3><Icon name="image" />Screenshot</h3>
+            <p className="export-text" data-testid="screenshot-state">{{ none: 'No screenshot in this session.', included: 'PNG, as captured.', excluded: 'Captured, but not included.' }[shot]}</p>
+            <div className="export-actions">
+              {shot === 'excluded' && <button className="sm" data-testid="go-to-screenshot" onClick={goToScreenshot}>Go to screenshot</button>}
+              <button className="sm" data-testid="export-screenshot" aria-label="Download screenshot" disabled={!bundle?.value?.screenshotName} onClick={() => exportFile('screenshot')}><Icon name="download" />Download</button>
+            </div>
+          </div>
         </div>
-        <div className="row">
-          <button className="ghost sm" data-testid="copy-markdown" disabled={!bundle?.value} onClick={() => copy('markdown')}><Icon name="copy" />Copy report as Markdown</button>
-          <button className="ghost sm" data-testid="copy-playwright" disabled={!bundle?.value} onClick={() => copy('playwright')}><Icon name="copy" />Copy Playwright draft</button>
-        </div>
-        {bundle?.value && (
-          <details className="preview">
-            <summary>Preview Playwright draft</summary>
-            <pre className="code" data-testid="playwright-preview">{bundle.value.playwright}</pre>
-          </details>
-        )}
         {error && <Notice tone="error" role="alert" testId="error">{error}</Notice>}
       </Section>
 
@@ -326,9 +369,10 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
         {save.state === 'failed'
           ? <span className="save-state failed" role="alert"><Icon name="alert" size={14} /><span>Not saved: {save.reason}</span></span>
           : <span className={`save-state ${save.state}`} aria-live="polite"><Icon name={save.state === 'saved' ? 'check' : 'reload'} size={14} />{save.state === 'saved' ? 'Saved locally.' : 'Saving…'}</span>}
-        <button className="primary sm" onClick={() => document.getElementById('export')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })}><Icon name="download" />Export</button>
+        <button className="primary sm" data-testid="go-to-export" onClick={goToExport}>Go to export<Icon name="down" /></button>
+        {/* Inside the bar, the toast sits above it however tall a save error makes it. */}
+        {toast.view}
       </div>
-      {toast.view}
     </div>
   );
 }

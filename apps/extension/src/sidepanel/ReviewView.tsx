@@ -244,6 +244,7 @@ export function ReviewView({ sessionId, onClose }: { sessionId: string; onClose:
                     <div className="evidence-head">
                       <span className={`kind ${item.kind}`}><Icon name={item.icon} size={14} /></span>
                       <strong className="evidence-label">{item.label}</strong>
+                      {!included && <span className="badge">Not included</span>}
                       <span className="step-time">+{formatElapsed(item.elapsedMs)}</span>
                     </div>
                     <code className="detail">{item.detail}</code>

@@ -62,7 +62,7 @@ export function ConfirmButton({ label, confirmLabel, onConfirm, testId, compact 
   const disarm = { onKeyDown: (event: KeyboardEvent) => { if (event.key === 'Escape') setArmed(false); }, onBlur: () => setArmed(false) };
   return armed
     ? <button className={`danger ${compact ? 'sm' : ''}`} data-testid={`${testId}-confirm`} onClick={() => { setArmed(false); onConfirm(); }} aria-label={accessibleLabel ? `Confirm: ${accessibleLabel}` : undefined} {...disarm}><Icon name="trash" />{confirmLabel}</button>
-    : <button className={`ghost danger-text ${compact ? 'sm' : ''}`} data-testid={testId} onClick={() => setArmed(true)} aria-label={accessibleLabel ?? (compact ? label : undefined)} title={compact ? label : undefined}><Icon name="trash" />{!compact && label}</button>;
+    : <button className={`ghost ${compact ? 'sm' : ''}`} data-testid={testId} onClick={() => setArmed(true)} aria-label={accessibleLabel ?? (compact ? label : undefined)} title={compact ? label : undefined}><Icon name="trash" />{!compact && label}</button>;
 }
 
 export function Section({ title, step, aside, children, id, className }: { title: ReactNode; step?: number; aside?: ReactNode; children: ReactNode; id?: string; className?: string }) {

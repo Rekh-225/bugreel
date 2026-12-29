@@ -34,6 +34,7 @@ export function createAgentPacket(session: Session, repository: RepositoryContex
     '## Recorded reproduction steps',
     ...session.actions.map((action, index) => `${index + 1}. ${action.label}`),
     '',
+    ...(session.missedSteps?.length ? ['## Actions that were NOT recorded', 'The user also did the following. The test below does not include them, so it may not reproduce the failure as written.', ...session.missedSteps.map(step => `- ${step.description}`), ''] : []),
     '## Network evidence (JSON)',
     '```json', JSON.stringify(session.networkErrors, null, 2), '```',
     '',

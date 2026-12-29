@@ -4,6 +4,7 @@ import path from 'node:path';
 import { CHECKOUT_PATH, FAILURE_CODE, FAILURE_MESSAGE } from '../demo';
 import type { RecordedEvent, Session } from '../session';
 import { normalizeEvents } from '../recorder/normalize';
+import { missedInteraction } from '../recorder/missed';
 import { saveSession, sessionDirectory } from './artifacts';
 import { state } from './session-manager';
 import { resolveTarget } from './target';
@@ -15,7 +16,7 @@ export async function startRecording(targetUrl?: string) {
   const targetOrigin = new URL(url).origin;
   const session: Session = {
     id: randomUUID(), startedAt: new Date().toISOString(), startUrl: url, status: 'starting', target,
-    events: [], actions: [], consoleErrors: [], networkErrors: [], screenshots: [], warnings: [],
+    events: [], actions: [], consoleErrors: [], networkErrors: [], screenshots: [], warnings: [], missedSteps: [],
   };
   state.busy = session.id;
   state.sessions.set(session.id, session);
@@ -38,23 +39,39 @@ export async function startRecording(targetUrl?: string) {
       void handled.finally(() => pending.delete(handled));
     };
     function record(event: Omit<RecordedEvent, 'id' | 'sequence' | 'elapsedMs'>) {
-      if (!accepting() || session.events.length >= 2000) return;
+      if (!accepting()) return;
+      if (session.events.length >= 2000) { miss('Actions after the 2,000-event recording limit'); return; }
       session.events.push({ ...event, id: randomUUID(), sequence: session.events.length, elapsedMs: Math.max(0, Date.parse(event.timestamp) - Date.parse(session.startedAt)) });
       session.actions = normalizeEvents(session.events);
     }
+    function miss(description: string, timestamp = new Date().toISOString()) {
+      const missed = session.missedSteps!;
+      // One entry per kind of action, dated at its first occurrence, keeps repeated keystrokes readable.
+      if (!accepting() || missed.length >= 50 || missed.some(step => step.description === description)) return;
+      missed.push({ id: randomUUID(), description, timestamp, elapsedMs: Math.max(0, Date.parse(timestamp) - Date.parse(session.startedAt)) });
+    }
+    let navigationStep: string | undefined;
     await context.route('**/*', route => new URL(route.request().url()).origin === targetOrigin ? route.continue() : route.abort('blockedbyclient'));
     await context.exposeBinding('__bugreelCapture', ({ frame }, payload) => {
-      if (frame !== page.mainFrame() || !payload || JSON.stringify(payload).length > 16000 || !['click', 'input', 'change', 'submit'].includes(payload.type)) return;
-      if (typeof payload.url !== 'string' || new URL(payload.url).origin !== targetOrigin || !Number.isFinite(Date.parse(payload.timestamp))) return;
-      if (payload.selector && (!['testId', 'id', 'label', 'placeholder', 'text', 'css'].includes(payload.selector.kind) || typeof payload.selector.value !== 'string')) return;
-      if (!payload.selector && !session.warnings.includes('Some interactions have no reliable selector and cannot be replayed.')) session.warnings.push('Some interactions have no reliable selector and cannot be replayed.');
+      // A reload is replayed only when it became its own "Open" step.
+      if (payload?.type === 'reload') { if (frame === page.mainFrame() && navigationStep !== 'goto') miss('Page reload'); return; }
+      if (frame !== page.mainFrame()) { miss(frame.page() === page ? 'Action inside an embedded frame' : 'Action in another tab or window'); return; }
+      if (!payload || JSON.stringify(payload).length > 16000 || !['click', 'input', 'change', 'select', 'submit', 'missed'].includes(payload.type)) { miss('An action that could not be read'); return; }
+      if (typeof payload.url !== 'string' || new URL(payload.url).origin !== targetOrigin || !Number.isFinite(Date.parse(payload.timestamp))) { miss('An action that could not be read'); return; }
+      if (payload.selector && (!['testId', 'id', 'label', 'placeholder', 'text', 'css'].includes(payload.selector.kind) || typeof payload.selector.value !== 'string')) { miss('An action that could not be read'); return; }
       lastActionAt = Date.now();
+      const missed = missedInteraction(payload);
+      if (missed) miss(missed, payload.timestamp);
+      if (payload.type === 'missed') return;
       record(payload);
     });
     await context.addInitScript({ path: path.join(process.cwd(), 'src', 'lib', 'recorder', 'injected.js') });
     page.on('framenavigated', frame => {
       if (frame !== page.mainFrame() || !frame.url().startsWith(targetOrigin)) return;
+      const previous = session.actions.at(-1)?.id;
       record({ type: 'navigation', url: frame.url(), timestamp: new Date().toISOString(), causedByAction: session.events.length > 0 && Date.now() - lastActionAt < 3000 });
+      const added = session.actions.at(-1);
+      navigationStep = added?.id === previous ? undefined : added?.type;
     });
     page.on('console', message => {
       if (!accepting() || message.type() !== 'error' || session.consoleErrors.length >= 200) return;

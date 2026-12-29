@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { generateTest, sourceHash } from '../generation';
-import { classifyReplay, expectedSignature, reportResults, type Proof, type RunnerReport } from '../replay-result';
+import { applyRecordingGaps, classifyReplay, expectedSignature, reportResults, type Proof, type RunnerReport } from '../replay-result';
 import type { ReplayRun, Session } from '../session';
 import { saveSession, sessionDirectory } from './artifacts';
 import { ApiError } from './http';
@@ -62,7 +62,7 @@ async function execute(session: Session, run: ReplayRun, directory: string) {
       return file;
     };
     const proof: Proof | undefined = attachment?.body ? JSON.parse(Buffer.from(attachment.body, 'base64').toString('utf8')) : attachment?.path ? JSON.parse(await fs.readFile(safeAttachmentPath(attachment.path), 'utf8')) : undefined;
-    Object.assign(run, classifyReplay(report, exitCode, proof, expectedSignature(session)));
+    Object.assign(run, applyRecordingGaps(classifyReplay(report, exitCode, proof, expectedSignature(session)), session));
     const screenshot = result?.attachments?.find(item => item.name === 'replay-screenshot');
     if (screenshot?.path) {
       run.screenshot = `replay-${run.id}.png`;

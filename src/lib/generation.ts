@@ -18,6 +18,7 @@ function actionSource(action: Action, origin: string) {
   if (!action.selector) throw new Error('A recorded action has no reliable selector.');
   const locator = locatorSource(action.selector);
   if (action.type === 'fill') return `await ${locator}.fill(${quote(action.value || '')});`;
+  if (action.type === 'select') return `await ${locator}.selectOption(${quote(action.value || '')});`;
   if (action.type === 'press') return `await ${locator}.press(${quote(action.value || 'Enter')});`;
   return `await ${locator}.click();`;
 }

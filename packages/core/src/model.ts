@@ -17,6 +17,8 @@ export type RecordedEvent = {
   timestamp: string; elapsedMs: number; url: string; selector?: Selector; element?: ElementInfo;
   value?: string; viaClick?: boolean; causedByAction?: boolean;
   valueOmitted?: ValueOmission; reload?: boolean; sameDocument?: boolean;
+  /** State of a checkbox or radio button right after the click that changed it. */
+  checked?: boolean;
 };
 
 export type ActionType = 'goto' | 'click' | 'fill' | 'press' | 'waitForURL' | 'select' | 'reload';

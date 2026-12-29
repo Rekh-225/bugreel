@@ -4,7 +4,14 @@ import { plain } from './source';
 export const sameSelector = (a?: Selector, b?: Selector) => !!a && !!b && a.kind === b.kind && a.value === b.value && a.role === b.role;
 const elementName = (event: RecordedEvent) => event.element?.text || event.element?.ariaLabel || event.element?.placeholder || event.element?.name || event.selector?.value || 'element';
 
-/** Normalization used by the local application's Playwright recorder. Behaviour is intentionally frozen. */
+const CHOICE_INPUTS = ['checkbox', 'radio'];
+const BUTTON_INPUTS = ['submit', 'button', 'reset', 'image'];
+
+/**
+ * Normalization used by the local application's Playwright recorder. Output for typing, buttons, links, submissions,
+ * and navigation is intentionally frozen. Events that reach none of these branches must be reported as missed steps
+ * by the recorder (see src/lib/recorder/missed.ts); dropping one silently can turn into a false NOT REPRODUCED.
+ */
 export function normalizeEvents(events: RecordedEvent[]): Action[] {
   const actions: Action[] = [];
   for (const event of events) {
@@ -19,9 +26,15 @@ export function normalizeEvents(events: RecordedEvent[]): Action[] {
       const action: Action = { ...base, type: 'fill', selector: event.selector, value: event.value, label: `Enter ${JSON.stringify(event.value)} in ${name}` };
       if (previous?.type === 'fill' && sameSelector(previous.selector, event.selector)) actions[actions.length - 1] = action;
       else actions.push(action);
+    } else if (event.type === 'select') {
+      if (!event.selector || event.value === undefined) continue;
+      actions.push({ ...base, type: 'select', selector: event.selector, value: event.value, label: `Select ${JSON.stringify(event.value)} in ${name}` });
     } else if (event.type === 'click') {
-      if (!event.selector || ['input', 'textarea', 'select'].includes(event.element?.tag || '')) continue;
-      actions.push({ ...base, type: 'click', selector: event.selector, label: `Click ${name}` });
+      const inputType = event.element?.tag === 'input' ? (event.element.inputType || 'text').toLowerCase() : '';
+      const choice = CHOICE_INPUTS.includes(inputType);
+      if (!event.selector || (['input', 'textarea', 'select'].includes(event.element?.tag || '') && !choice && !BUTTON_INPUTS.includes(inputType))) continue;
+      const verb = !choice ? 'Click' : inputType === 'radio' ? 'Choose' : event.checked === false ? 'Uncheck' : 'Check';
+      actions.push({ ...base, type: 'click', selector: event.selector, label: `${verb} ${name}` });
     } else if (event.type === 'submit' && !event.viaClick && event.selector) {
       actions.push({ ...base, type: 'press', selector: event.selector, value: 'Enter', label: `Submit ${name}` });
     }

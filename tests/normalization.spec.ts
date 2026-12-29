@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { missedInteraction } from '../src/lib/recorder/missed';
 import { normalizeEvents } from '../src/lib/recorder/normalize';
 import type { RecordedEvent } from '../src/lib/session';
 
@@ -22,4 +23,29 @@ test('keyboard submission and action-induced navigation are preserved', () => {
 test('separate edits are not collapsed across another action', () => {
   const actions = normalizeEvents([event('input', { value: 'A' }), event('click', { element: { tag: 'button' } }), event('input', { value: 'B' })]);
   expect(actions.map(action => action.type)).toEqual(['fill', 'click', 'fill']);
+});
+
+test('dropdowns, checkboxes, and radio buttons become steps in order', () => {
+  const choice = (inputType: string, checked: boolean, text: string) => event('click', { checked, element: { tag: 'input', inputType, text } });
+  const actions = normalizeEvents([
+    event('click', { element: { tag: 'select' } }), event('select', { value: 'pro', element: { tag: 'select', text: 'Plan' } }),
+    choice('checkbox', true, 'Gift'), choice('checkbox', false, 'Gift'), choice('radio', true, 'Yearly'), event('click', { element: { tag: 'input', inputType: 'submit', name: 'save' } }),
+  ]);
+  expect(actions.map(action => [action.type, action.label])).toEqual([
+    ['select', 'Select "pro" in Plan'], ['click', 'Check Gift'], ['click', 'Uncheck Gift'], ['click', 'Choose Yearly'], ['click', 'Click save'],
+  ]);
+});
+
+test('every interaction that normalization drops for lack of a selector is described as missed', () => {
+  const lost = (type: RecordedEvent['type'], overrides: Partial<RecordedEvent> = {}) => missedInteraction(event(type, { selector: undefined, ...overrides }));
+  expect(lost('click', { element: { tag: 'button', text: 'Save' } })).toContain('Click on "Save"');
+  expect(lost('click', { element: { tag: 'input', inputType: 'radio', name: 'plan' } })).toContain('Click on "plan"');
+  expect(lost('select', { value: 'secret-choice', element: { tag: 'select', name: 'plan' } })).toBe('Selection on "plan" (no reliable way to find it again)');
+  expect(lost('input', { value: 'secret-text' })).toBe('Typing on "discount" (no reliable way to find it again)');
+  expect(lost('submit', { viaClick: false })).toContain('Form submission');
+  // Focusing a field and the submit event behind a recorded button click lose nothing.
+  expect(lost('click')).toBeUndefined();
+  expect(lost('click', { element: { tag: 'select' } })).toBeUndefined();
+  expect(lost('submit', { viaClick: true })).toBeUndefined();
+  expect(missedInteraction(event('click'))).toBeUndefined();
 });

@@ -21,7 +21,7 @@ Set `BUGREEL_TEST_PRODUCTION=1` when running tests to have Playwright start the 
 
 ## Chrome extension and shared core
 
-`apps/extension` is a Manifest V3 extension (module service worker, bundled capture script, React side panel) and `packages/core` holds browser-compatible logic shared with the app: model types, `normalizeEvents` (frozen app behaviour) and `normalizeCapture` (extension), source escaping and locators, URL/text redaction, the schema v1 recording (`schema/bugreel-recording-v1.schema.json` mirrored by `validateRecording`), and the Markdown and Playwright generators. Nothing in `packages/core` may import Node modules; `src/lib/generation.ts` keeps `node:crypto` and must keep producing byte-identical output for the app.
+`apps/extension` is a Manifest V3 extension (module service worker, bundled capture script, React side panel) and `packages/core` holds browser-compatible logic shared with the app: model types, `normalizeEvents` (app; existing step output is frozen) and `normalizeCapture` (extension), source escaping and locators, URL/text redaction, the schema v1 recording (`schema/bugreel-recording-v1.schema.json` mirrored by `validateRecording`), and the Markdown and Playwright generators. Nothing in `packages/core` may import Node modules; `src/lib/generation.ts` keeps `node:crypto` and must keep producing byte-identical output for the app.
 
 - Build: `npm run ext:build` (to `apps/extension/dist`, gitignored); ZIP: `npm run ext:package` (to `apps/extension/release`, gitignored); type check: `npm run typecheck` covers both projects.
 - Tests: `npm run test:extension` builds first and runs `playwright.extension.config.ts` (core unit tests plus persistent-context extension tests, headless with `channel: 'chromium'`; set `BUGREEL_EXTENSION_HEADED=1` to watch). These do not need the Next.js server and can run while it is up.
@@ -45,7 +45,8 @@ Set `BUGREEL_TEST_PRODUCTION=1` when running tests to have Playwright start the 
 - Normalize typing and submissions before deterministic generation.
 - Execute the exact displayed/downloadable test; verify its source hash before launch.
 - REPRODUCTION CONFIRMED requires a passing test and matching HTTP, code, and visible-error evidence.
-- NOT REPRODUCED requires a completed scenario whose only test failure is the explicit signature mismatch assertion.
+- NOT REPRODUCED requires a completed scenario whose only test failure is the explicit signature mismatch assertion, and a recording with no relevant missed steps.
+- INCOMPLETE RECORDING replaces NOT REPRODUCED when `session.missedSteps` has an entry (for local targets, one up to the recorded failure) or is absent (older recordings). It never replaces a confirmation. Every interaction the local recorder sees but cannot replay must call `miss()`; never drop one silently. Descriptions must not contain typed text.
 - Browser, selector, timeout, worker, or infrastructure failures are REPLAY ERROR, never confirmation.
 - The generated test characterizes the existing failure; a passing reproduction test does not mean the application bug is fixed.
 - Local (non-Demo Store) targets: the first HTTP 5xx response during recording is the failure signature; confirmation requires the replay to observe the same status and code from the same method and path. Visible-error evidence is required only for the Demo Store.

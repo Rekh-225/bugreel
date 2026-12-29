@@ -45,7 +45,7 @@ BugReel captures that context while a person reproduces the problem, then checks
 | **Human in the loop** | A person reproduces the bug in a real, visible browser. BugReel captures evidence; it never guesses what happened. |
 | **Deterministic by design** | Report and test generation are template-based. No LLM sits between the recording and the executable test, so the same recording always produces the same test. |
 | **Verify before you hand off** | The generated test is hash-checked and re-executed in a fresh browser. A coding agent only receives a failure that was independently confirmed. |
-| **Honest outcomes** | Three distinct results: REPRODUCTION CONFIRMED, NOT REPRODUCED, REPLAY ERROR. A selector timeout or browser crash is never reported as a confirmed bug. |
+| **Honest outcomes** | Four distinct results: REPRODUCTION CONFIRMED, NOT REPRODUCED, INCOMPLETE RECORDING, REPLAY ERROR. A selector timeout or browser crash is never reported as a confirmed bug, and a replay known to skip a step is never reported as NOT REPRODUCED. |
 | **Safe by default** | Local-only storage, explicit per-submission consent, a visible ACU spend limit, and no automatic retries for the optional Devin handoff. |
 
 ## Quick start
@@ -129,7 +129,8 @@ Enter a `http://localhost:<port>` or `http://127.0.0.1:<port>` URL in the **Brin
 Limitations:
 
 - Single tab and same-origin only — cross-origin requests are blocked during recording.
-- Interactions need stable `data-testid`, `id`, label, placeholder, or unique button text to be replayable.
+- Buttons, links, text fields, single-choice dropdowns, checkboxes, and radio buttons are replayed. They need a stable `data-testid`, `id`, label, placeholder, name, or unique button text.
+- Passwords and private fields, date and slider fields, rich-text editors, file uploads, multiple-choice lists, frames, other tabs, drag and drop, and clicks on plain elements are not replayed. The report lists them as missed. Hovering and scrolling are neither replayed nor detected, and neither are keyboard shortcuts the page handles without cancelling the key press.
 - No visible-error assertion outside the Demo Store; confirmation is signature-based only.
 - The target must be running before recording and before replay.
 
@@ -138,7 +139,8 @@ Limitations:
 | Outcome | What it means |
 | --- | --- |
 | **REPRODUCTION CONFIRMED** | The generated test passed and observed the expected HTTP status, error code, and visible failure. |
-| **NOT REPRODUCED** | The scenario completed, but the expected failure signature was absent. |
+| **NOT REPRODUCED** | The scenario completed with no known missed steps, but the expected failure signature was absent. |
+| **INCOMPLETE RECORDING** | The failure did not appear, but some of your actions could not be recorded, so the replay proves nothing. The report lists them. |
 | **REPLAY ERROR** | Browser, selector, timeout, worker, or infrastructure problems prevented a conclusive reproduction. |
 
 > **A passing reproduction test means the bug was observed—not that the application is fixed.** This is a characterization test of the existing failure. A proper fix also needs a healthy-behavior regression test, such as successful checkout with HTTP 200 and no error banner.
@@ -322,6 +324,7 @@ playwright.reproduction.config.ts      Generated-test execution configuration
 | Port 3000 is already in use | Use the existing BugReel server or stop it before starting another instance. |
 | A report has no generated test | The recording must contain a checkout click. Captured evidence remains available; a failed generation can be retried with **Generate Playwright Test**. |
 | Recording tests cannot connect to port 9333 | Stop the normal app server and let `npm test` start the test-enabled server. |
+| The app shows INCOMPLETE RECORDING | Check the list of actions that were not recorded. Record again without them if you can. Recordings made before missed steps were tracked must be recorded again. |
 | The app shows REPLAY ERROR | Inspect execution details. Browser/selector/infrastructure failures are intentionally not reported as confirmed bugs. |
 | Devin API is not configured | Set the server-side values locally and restart. Copy/download still works. |
 | Handoff outcome is unknown | Check Devin for an existing session; do not repeatedly submit the same request. |

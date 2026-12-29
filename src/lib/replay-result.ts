@@ -1,5 +1,6 @@
 import { CHECKOUT_PATH, FAILURE_CODE } from './demo';
 import type { RunStatus, Session } from './session';
+import { relevantMissedSteps } from './recorder/missed';
 
 export type TestResult = { status: string; errors?: { message?: string }[]; attachments?: { name: string; path?: string; body?: string }[] };
 export type Suite = { suites?: Suite[]; specs?: { tests: { results: TestResult[] }[] }[] };
@@ -30,4 +31,21 @@ export function classifyReplay(report: RunnerReport, exitCode: number | null, pr
     return { status: 'not_reproduced', message: expectation.requireVisible ? `The recorded actions completed, but the expected failure signature was absent. Checkout returned HTTP ${proof.observed?.status ?? 'unknown'}.` : `The recorded actions completed, but ${expectation.method} ${expectation.pathname} did not return the expected failure signature. Observed HTTP ${proof.observed?.status ?? 'unknown'}.` };
   }
   return error;
+}
+
+type ReplayResult = ReturnType<typeof classifyReplay>;
+/**
+ * A replay that skipped part of what the user did cannot show that the bug is absent, so it is never reported as
+ * NOT REPRODUCED. A confirmed failure stands: the same failure was observed regardless of what was missed.
+ */
+export function applyRecordingGaps(result: ReplayResult, session: Pick<Session, 'target' | 'failure' | 'networkErrors' | 'missedSteps'>): ReplayResult {
+  if (result.status === 'confirmed') return result;
+  if (!session.missedSteps) {
+    return result.status === 'not_reproduced' ? { status: 'incomplete', message: 'The failure did not appear, but this recording was made before BugReel tracked missed steps, so it may be incomplete. Record the bug again for a reliable result.' } : result;
+  }
+  const missed = relevantMissedSteps(session);
+  if (!missed.length) return result;
+  const list = `${missed.slice(0, 3).map(step => step.description).join('; ')}${missed.length > 3 ? `; and ${missed.length - 3} more` : ''}`;
+  if (result.status === 'error') return { ...result, message: `${result.message} Part of the recording could not be replayed, which may be the cause: ${list}.` };
+  return { status: 'incomplete', message: `The failure did not appear, but the replay skipped part of what you did, so this does not show the bug is gone. Not replayed: ${list}.` };
 }

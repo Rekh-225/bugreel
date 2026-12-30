@@ -133,6 +133,7 @@ export async function startRecording(targetUrl?: string) {
     function stop() {
       return stopPromise ??= (async () => {
         session.status = 'stopping';
+        let outcome: Session['status'] = 'interrupted';
         try {
           if (!page.isClosed()) {
             await page.evaluate(async () => { await (window as unknown as { __bugreelFlush?: () => Promise<void> }).__bugreelFlush?.(); });
@@ -143,16 +144,17 @@ export async function startRecording(targetUrl?: string) {
             await page.screenshot({ path: path.join(sessionDirectory(session.id), 'recorded-stop.png'), fullPage: true, animations: 'disabled' });
             session.screenshots.push({ id: randomUUID(), name: 'recorded-stop.png', reason: 'stopped', timestamp: new Date().toISOString() });
           }
-          session.status = 'captured';
+          outcome = 'captured';
         } catch (error) {
-          session.status = 'interrupted';
           session.warnings.push(error instanceof Error ? error.message.split('\n')[0] : 'Recording was interrupted.');
         } finally {
           session.stoppedAt = new Date().toISOString();
           session.actions = normalizeEvents(session.events);
           await browser?.close().catch(() => {});
           release();
-          await saveSession(session);
+          // Report the recording as finished only once it is on disk.
+          try { await saveSession({ ...session, status: outcome }); }
+          finally { session.status = outcome; }
         }
         return session;
       })();

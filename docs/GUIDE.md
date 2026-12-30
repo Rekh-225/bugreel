@@ -7,7 +7,6 @@ This guide covers the local application. For the Chrome extension, see the [exte
 - [What is recorded](#what-is-recorded)
 - [Where data is stored](#where-data-is-stored)
 - [Agent packets](#agent-packets)
-- [Connect Devin](#connect-devin)
 - [Demo Store](#demo-store)
 - [Testing](#testing)
 - [Troubleshooting](#troubleshooting)
@@ -63,27 +62,13 @@ Sessions stay on your machine in `.bugreel/`, which Git ignores:
 
 Completed reports remain available after a restart. One recording or replay runs at a time.
 
-BugReel is designed to run locally. Do not expose the server to a network: its routes control a browser and can start a paid agent session.
+BugReel is designed to run locally. Do not expose the server to a network, because its routes control a browser.
 
 ## Agent packets
 
 **Copy Agent Packet** and **Download packet** are available for every report with a generated test. The packet contains the report, steps, missed actions, console and network evidence, exact test, repository context, and instructions to work on a separate branch.
 
-It also states the reproduction status, including when the test has not been run yet. Screenshots, uncommitted changes, and credentials are not included.
-
-## Connect Devin
-
-Set these values in the server environment or in an untracked `.env.local` file, then restart BugReel:
-
-```dotenv
-DEVIN_API_KEY=
-DEVIN_ORG_ID=
-DEVIN_MAX_ACU_LIMIT=10
-```
-
-The key needs permission to create sessions. The limit is optional, defaults to 10, and accepts whole numbers from 1 to 100. Never commit these values or use `NEXT_PUBLIC_` variables for them.
-
-Submission requires a confirmed reproduction, review of the exact packet, explicit consent, and the displayed limit. BugReel never resends a request that is pending, sent, or uncertain. If a request times out, check Devin before trying again.
+It also states the reproduction status, including when the test has not been run yet. Screenshots and uncommitted changes are not included. BugReel does not send the packet anywhere, so check the recorded text before you share it.
 
 ## Demo Store
 
@@ -105,7 +90,7 @@ npm test
 npm run test:extension
 ```
 
-Agent tests use simulated responses and never create a real session. Visual comparisons run on Windows, where the reference images were made. See [AGENTS.md](../AGENTS.md) for more commands and settings.
+Visual comparisons run on Windows, where the reference images were made. See [AGENTS.md](../AGENTS.md) for more commands and settings.
 
 ## Troubleshooting
 
@@ -118,4 +103,3 @@ Agent tests use simulated responses and never create a real session. Visual comp
 | The result is INCOMPLETE RECORDING | Read the list of missed actions in the report. Recordings from earlier versions should be recorded again. |
 | Tests cannot connect to port 9333 | Stop the normal server and let `npm test` start its own. |
 | The replay browser cannot be shown | Set `BUGREEL_REPLAY_HEADLESS=1` on the server. Recording still needs a visible browser. |
-| The outcome of a Devin request is unknown | Check Devin for an existing session before sending again. |

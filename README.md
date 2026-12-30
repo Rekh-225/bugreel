@@ -35,7 +35,7 @@ BugReel captures the session as structured data. It records the steps, console e
 | **Capture** | Steps, navigation, console errors, exceptions, network failures, and screenshots, collected as one timeline. |
 | **Generate** | A readable report and a Playwright test built by deterministic rules. The same recording always produces the same test. |
 | **Reproduce** | The exact test shown in the report runs in an isolated browser and returns one of four clear results. |
-| **Hand off** | A complete packet for a developer or coding agent, with an optional direct connection to Devin. |
+| **Hand off** | One Markdown packet with everything a developer or coding agent needs to start on a fix. |
 
 ## How it works
 
@@ -66,7 +66,7 @@ The generated test passes while the bug is present, which makes it a precise rec
 
 BugReel has two ways to capture a bug, built on one shared TypeScript core.
 
-![BugReel architecture: a Chrome extension and a local application share a portable core for normalization, selectors, redaction, and schema validation; the local application replays the generated test and classifies the result; an optional handoff connects to Devin](docs/architecture.png)
+![BugReel architecture: a Chrome extension and a local application share a portable core for normalization, selectors, redaction, and schema validation; the local application replays the generated test and classifies the result; every output is a local file](docs/architecture.png)
 
 - **Shared core** (`packages/core`) holds the data model, normalization, selector generation, source escaping, redaction, and the versioned recording schema. It has no Node.js dependencies, so the same code runs in the browser and on the server.
 - **Local application** (`src`) controls a visible Chromium browser through Playwright, generates the test, runs it in a separate process, and classifies the result.
@@ -142,9 +142,9 @@ Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**
 
 ## Agent handoff
 
-Every report with a generated test can be copied or downloaded as a Markdown packet. It contains the steps, evidence, exact test, reproduction status, and instructions for a coding agent.
+Every report with a generated test can be copied or downloaded as a Markdown packet. It contains the steps, evidence, exact test, reproduction status, and instructions for investigating the bug, so it works with any coding agent.
 
-BugReel can also start a [Devin](https://devin.ai) session directly. Direct submission requires a confirmed reproduction, review of the exact packet, explicit consent, and a visible spending limit. See [setup](docs/GUIDE.md#connect-devin).
+BugReel never sends it anywhere. You decide what to share and with whom. See [agent packets](docs/GUIDE.md#agent-packets).
 
 ## Project structure
 

@@ -9,7 +9,6 @@ export type Failure = { code: string; message: string; method: string; pathname:
 export type MissedStep = { id: string; description: string; timestamp: string; elapsedMs: number };
 export type RunStatus = 'running' | 'confirmed' | 'not_reproduced' | 'incomplete' | 'error';
 export type ReplayRun = { id: string; status: RunStatus; startedAt: string; finishedAt?: string; message: string; sourceHash: string; screenshot?: string; durationMs?: number; output?: string };
-export type AgentHandoff = { status: 'sending' | 'sent' | 'error' | 'uncertain'; createdAt: string; packetHash: string; maxAcuLimit: number; message: string; sessionId?: string; url?: string };
 export type Session = {
   id: string; startedAt: string; stoppedAt?: string; startUrl: string;
   target?: 'demo' | 'local';
@@ -21,5 +20,4 @@ export type Session = {
   report?: { title: string; expected: string; actual: string };
   generatedTest?: { source: string; hash: string; version: number };
   latestRun?: ReplayRun;
-  agentHandoff?: AgentHandoff;
 };

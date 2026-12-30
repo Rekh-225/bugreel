@@ -38,13 +38,11 @@ for (const failing of [true, false]) test(`complete UI workflow: ${failing ? 'SA
     expect(completed.latestRun?.sourceHash).toBe(session.generatedTest?.hash);
     expect(completed.latestRun?.screenshot).toBeTruthy();
     expect(completed.latestRun?.status).toBe(failing ? 'confirmed' : 'not_reproduced');
-    const packetResponse = await request.get(`/api/sessions/${id}/handoff`);
+    const packetResponse = await request.get(`/api/sessions/${id}/packet`);
     expect(packetResponse.ok()).toBe(true);
     const packet = await packetResponse.json();
     expect(packet.packet).toContain(session.generatedTest!.source.trimEnd());
     expect(packet.packet).toContain('https://github.com/Rekh-225/bugreel');
-    expect(packet).not.toHaveProperty('apiKey');
-    expect((await request.post(`/api/sessions/${id}/handoff`, { headers: { origin: 'http://127.0.0.1:3000' }, data: { confirm: false, packetHash: packet.hash, maxAcuLimit: packet.maxAcuLimit } })).status()).toBe(400);
     await page.reload();
     await expect(page.getByTestId('replay-status')).toHaveText(failing ? 'REPRODUCTION CONFIRMED' : 'NOT REPRODUCED');
     expect(dashboardErrors).toEqual([]);
@@ -85,7 +83,7 @@ test('a real selector failure produces REPLAY ERROR, never confirmation', async 
   }
 });
 
-test('recover saved recording and restore reproduction and Devin controls', async ({ page, request }) => {
+test('recover saved recording and restore reproduction and the agent packet', async ({ page, request }) => {
   const id = process.env.BUGREEL_RECOVER_SESSION;
   test.skip(!id, 'Opt-in verification of an existing saved recording.');
   test.setTimeout(90_000);
@@ -97,7 +95,6 @@ test('recover saved recording and restore reproduction and Devin controls', asyn
   await page.getByTestId('run-reproduction').click();
   await expect(page.getByTestId('replay-status')).toHaveText('REPRODUCTION CONFIRMED', { timeout: 70_000 });
   await expect(page.getByTestId('copy-agent-packet')).toBeEnabled();
-  await expect(page.getByTestId('send-to-devin')).toBeVisible();
   const recovered: Session = await (await request.get(`/api/sessions/${id}`)).json();
   expect(recovered.actions).toHaveLength(7);
   expect(recovered.warnings).not.toContain('Record exactly one checkout attempt to generate a reproduction test.');

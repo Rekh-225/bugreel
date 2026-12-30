@@ -27,7 +27,7 @@ if (dev.length) problems.push(`development files: ${dev.map(entry => entry.name)
 const text = entries.filter(entry => /\.(js|html|json|css)$/.test(entry.name)).map(entry => entry.data.toString('utf8')).join('\n');
 if (/<script[^>]+src=["']https?:|import\(\s*["']https?:|https?:\/\/[^\s"'`]+\.js\b/.test(text)) problems.push('remote script reference');
 if (/\beval\(|new Function\(/.test(text)) problems.push('eval or new Function present');
-if (/DEVIN_API_KEY|sk-[A-Za-z0-9]{16}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20}/.test(text)) problems.push('credential-like string present');
+if (/sk-[A-Za-z0-9]{16}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20}/.test(text)) problems.push('credential-like string present');
 for (const entry of entries.filter(entry => entry.name.endsWith('.js'))) {
   // Real import statements only (statement start), not string literals such as the draft template's
   // "import { test, expect } from '@playwright/test'".

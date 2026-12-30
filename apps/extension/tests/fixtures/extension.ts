@@ -6,13 +6,23 @@ import { startFixtureServer, type FixtureServer } from './server';
 
 export const EXTENSION_PATH = path.resolve(__dirname, '..', '..', 'dist');
 
+/**
+ * Starts Chromium with the built extension. The worker is normally reported within milliseconds, but on rare launches
+ * it never is, however long the test waits. Only such a launch is started again; the tests themselves are not retried.
+ */
 export async function launchExtension(userDataDir: string) {
-  return chromium.launchPersistentContext(userDataDir, {
-    channel: 'chromium',
-    headless: process.env.BUGREEL_EXTENSION_HEADED !== '1',
-    viewport: { width: 1200, height: 900 },
-    args: [`--disable-extensions-except=${EXTENSION_PATH}`, `--load-extension=${EXTENSION_PATH}`],
-  });
+  for (let attempt = 1; ; attempt += 1) {
+    const context = await chromium.launchPersistentContext(userDataDir, {
+      channel: 'chromium',
+      headless: process.env.BUGREEL_EXTENSION_HEADED !== '1',
+      viewport: { width: 1200, height: 900 },
+      args: [`--disable-extensions-except=${EXTENSION_PATH}`, `--load-extension=${EXTENSION_PATH}`],
+    });
+    if (context.serviceWorkers().length || await context.waitForEvent('serviceworker', { timeout: 10_000 }).then(() => true, () => false)) return context;
+    await context.close();
+    if (attempt === 3) throw new Error('The extension service worker did not start in 3 launches.');
+    console.warn(`The extension service worker was not reported. Starting the browser again (launch ${attempt + 1} of 3).`);
+  }
 }
 
 export async function extensionIdOf(context: BrowserContext) {

@@ -66,7 +66,19 @@ async function registerScript(active: ActiveRecording, paused: boolean) {
 }
 
 type History = { currentIndex: number; entries: { id: number; url: string; transitionType: string }[] };
-const navigationHistory = (tabId: number) => send<History>(tabId, 'Page.getNavigationHistory').catch(() => undefined);
+/**
+ * Chrome refuses this for a moment while it swaps the old page for the new one. Giving up then would lose that the page
+ * was reloaded and hide an address the user opened, so ask again. Any other failure means the history is unknown.
+ */
+async function navigationHistory(tabId: number): Promise<History | undefined> {
+  for (let attempt = 1; ; attempt += 1) {
+    try { return await send<History>(tabId, 'Page.getNavigationHistory'); }
+    catch (error) {
+      if (attempt === 10 || !String((error as Error)?.message ?? error).includes('Not attached to an active page')) return undefined;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  }
+}
 const lastEntryId = (history: History | undefined, seen = 0) => Math.max(seen, ...(history?.entries ?? []).map(entry => entry.id));
 
 /** While typed text is not recorded, addresses lose their query values and fragment: pages put typed text there. */

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { activeState, expect, interactions, readDb, test, waitForEvents } from './fixtures/extension';
+import { activeState, expect, interactions, readDb, serviceWorker, test, waitForEvents } from './fixtures/extension';
 import { downloadText, runDraft, skipOnboarding, startRecording, stopRecording } from './fixtures/panel';
 
 // Pages copy typed text into addresses. While typed text is not recorded, only addresses the user opened keep their
@@ -91,6 +91,25 @@ test('addresses the user opened keep their query: start page, address bar, and r
   const kept = await finish(panel);
   for (const text of Object.values(kept)) expect(text).not.toMatch(LEAK);
   expect(kept.draft).toContain(`page.goto("${server.url('/address.html?view=compact#top')}")`);
+});
+
+for (const { failures, name, url, reload } of [
+  { failures: 2, name: 'a reload is recognised when Chrome refuses the history at first', url: '/address.html?view=compact#top', reload: true },
+  { failures: Infinity, name: 'an address is hidden when the history stays unavailable', url: '/address.html?view=REDACTED#REDACTED', reload: undefined },
+]) test(name, async ({ context, panel, site, server }) => {
+  await site.goto(server.url('/address.html?view=compact#top'));
+  const sessionId = await begin(panel);
+  await (await serviceWorker(context)).evaluate(count => {
+    const original = chrome.debugger.sendCommand.bind(chrome.debugger) as (...args: unknown[]) => Promise<unknown>;
+    let left = count ?? Number.POSITIVE_INFINITY; // Infinity arrives as null
+    chrome.debugger.sendCommand = ((...args: unknown[]) => args[1] === 'Page.getNavigationHistory' && left-- > 0
+      ? Promise.reject(new Error('{"code":-32000,"message":"Not attached to an active page"}')) : original(...args)) as typeof chrome.debugger.sendCommand;
+  }, Number.isFinite(failures) ? failures : null);
+  await site.reload();
+  const steps = interactions(await waitForEvents(panel, sessionId, list => navigations(list).length >= 2)).filter(step => step.type === 'navigation');
+  expect(navigations(await waitForEvents(panel, sessionId, () => true))).toEqual(['/address.html?view=compact#top', url]);
+  expect(steps[1].reload).toBe(reload);
+  await stopRecording(panel);
 });
 
 test('an address reached while paused is hidden when recording resumes there, and coordination state never holds it', async ({ panel, site }) => {

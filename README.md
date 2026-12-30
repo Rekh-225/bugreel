@@ -40,17 +40,15 @@ BugReel captures the session as structured data. It records the steps, console e
 ## How it works
 
 ```mermaid
-flowchart LR
-    A[Reproduce the bug] --> B[Capture steps<br/>and diagnostics]
-    B --> C[Normalize into<br/>clear actions]
-    C --> D[Generate report<br/>and Playwright test]
-    D --> E[Run in a<br/>fresh browser]
-    E --> F{Same failure?}
-    F -->|Yes| G[Reproduction confirmed]
-    F -->|No| H{Every step replayed?}
-    F -->|Could not finish| K[Replay error]
-    H -->|Yes| I[Not reproduced]
-    H -->|No| J[Incomplete recording]
+flowchart TD
+    A[Record the bug in a real browser] --> B[Generate a report and Playwright test]
+    B --> C[Run the exact test in a fresh browser]
+    C --> D{Same failure?}
+    D -->|Yes| E[Reproduction confirmed]
+    D -->|No| F{Any step missed?}
+    D -->|Could not finish| G[Replay error]
+    F -->|No| H[Not reproduced]
+    F -->|Yes| I[Incomplete recording]
 ```
 
 A result is only useful if it can be trusted, so BugReel keeps four outcomes separate:

@@ -234,6 +234,7 @@ test('a debounced review save that runs after its session was deleted recreates 
 
   // Hold the review's 300 ms save timer with a fake clock, delete the session elsewhere, then let the save run.
   await panel.clock.install();
+  await panel.clock.pauseAt(Date.now() + 60_000); // install() alone lets time run, so a slow machine would save first
   await panel.getByTestId('title').fill('Typed just before deletion');
   await expect(panel.getByText('Saving…')).toBeVisible();
   const other = await context.newPage();

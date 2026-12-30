@@ -11,5 +11,6 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 10_000 },
   outputDir: 'test-results/extension',
-  reporter: 'list',
+  // On GitHub, failures are also shown on the run page without opening the log.
+  reporter: process.env.GITHUB_ACTIONS ? [['list'], ['github']] : 'list',
 });

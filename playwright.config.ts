@@ -15,5 +15,6 @@ export default defineConfig({
     timeout: 60_000,
     env: { BUGREEL_TEST_CDP_PORT: '9333', NEXT_TELEMETRY_DISABLED: '1' },
   },
-  reporter: 'list',
+  // On GitHub, failures are also shown on the run page without opening the log.
+  reporter: process.env.GITHUB_ACTIONS ? [['list'], ['github']] : 'list',
 });

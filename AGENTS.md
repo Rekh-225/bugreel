@@ -71,6 +71,8 @@ Handoff tests use fake credentials and mocked transports/browser routes. They do
 
 ## README artwork
 
+Keep `README.md` short and move detail to `docs/GUIDE.md`, which holds the full list of supported and missed actions.
+
 The README architecture image is `docs/architecture.png`, rendered from the editable `docs/architecture.svg`. Keep both in sync. Use the local HTML wrapper `docs/architecture-preview.html` with Playwright's screenshot CLI, a 1440x1000 viewport, and a bounded timeout when regenerating the PNG. Do not publish private `.bugreel/` session artifacts as documentation assets.
 
 ## Continuous integration

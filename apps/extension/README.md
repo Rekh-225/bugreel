@@ -20,17 +20,13 @@ This is the first usable release (0.1.0). It is a **separate capture surface** f
 
 Requirements: Node.js 22, npm, and desktop Chrome 120 or newer (see [Browser versions](#browser-versions)). The commands below work in Windows PowerShell or cmd, macOS, and Linux shells.
 
-The extension lives on the `feature/chrome-extension` branch until it is merged; the default branch may not contain `apps/extension` yet. Clone that branch explicitly:
-
 ```bash
-git clone --branch feature/chrome-extension https://github.com/Rekh-225/bugreel.git
+git clone https://github.com/Rekh-225/bugreel.git
 cd bugreel
 npm ci
 npm run ext:build          # writes apps/extension/dist
 npm run ext:package        # also writes apps/extension/release/bugreel-extension-<version>.zip
 ```
-
-Already have a clone? `git fetch origin && git checkout feature/chrome-extension` before building.
 
 Load the unpacked build:
 

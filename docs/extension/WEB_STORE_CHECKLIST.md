@@ -8,7 +8,7 @@ Status: **not submitted**. This checklist prepares a future submission of BugRee
 - [ ] Bump `version` in `package.json` (the build copies it into `manifest.json`).
 - [ ] Verify the ZIP contains only `manifest.json`, `background.js`, `content.js`, `sidepanel.html`, `sidepanel.js`, `assets/*.css`, `chunks/*.js`, and `icons/*.png`; no `.map`, `.ts`, `.env`, or test files.
 - [ ] Load the ZIP contents unpacked in a fresh Chrome profile and run through the [first-use guide](../../apps/extension/README.md#first-use). Note that Google Chrome ignores `--load-extension`; only *Load unpacked* works.
-- [ ] Clone instructions point at the revision that contains the extension (`git clone --branch feature/chrome-extension …` until it is merged into the default branch).
+- [ ] Clone instructions point at the revision that contains the extension.
 
 ## Listing content
 
